@@ -355,7 +355,6 @@ class CameraPostAdapter(nn.Module):
         if isinstance(self.pool, SpatialSoftmaxWithSegmentation):
             pool_input = self.decoder(feature_map) if self.decoder is not None else feature_map
             if pool_input.shape[2:] != self.target_map_size:
-                print("Warning: Pool input size {} is different from target_map_size {}. Interpolating.".format(pool_input.shape[2:], self.target_map_size))
                 pool_input = F.interpolate(pool_input, size=self.target_map_size, mode='bilinear', align_corners=False)
             if segmentation_map is None:
                 raise ValueError("SpatialSoftmaxWithSegmentation requires segmentation_map to be passed into CameraPostAdapter.forward().")
@@ -384,7 +383,6 @@ class CameraPostAdapter(nn.Module):
         elif isinstance(self.pool, SpatialSoftmax) or isinstance(self.pool, GaussianSpatialSoftmax):
             pool_input = self.decoder(feature_map) if self.decoder is not None else feature_map
             if pool_input.shape[2:] != self.target_map_size:
-                print("Warning: Pool input size {} is different from target_map_size {}. Interpolating.".format(pool_input.shape[2:], self.target_map_size))
                 pool_input = F.interpolate(pool_input, size=self.target_map_size, mode='bilinear', align_corners=False)
             if return_heatmaps:
                 out, heatmaps = self.pool(pool_input, eval_mode=eval_mode, return_heatmaps=True)
@@ -435,7 +433,6 @@ class CameraPostAdapter(nn.Module):
         elif isinstance(self.pool, (AFAObjectTokenizerV2, AFADustbinObjectTokenizerV2)):
             pool_input = self.decoder(feature_map) if self.decoder is not None else feature_map
             if pool_input.shape[2:] != self.target_map_size:
-                print("Warning: Pool input size {} is different from target_map_size {}. Interpolating.".format(pool_input.shape[2:], self.target_map_size))
                 pool_input = F.interpolate(pool_input, size=self.target_map_size, mode='bilinear', align_corners=False)
             
             if return_heatmaps:

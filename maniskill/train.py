@@ -1983,7 +1983,6 @@ if __name__ == "__main__":
     include_segmentation = "segmentation" in args.obs_mode
     include_goal = args.goal_conditioning
     obs,_=tmp_env.reset()
-    print(obs)
     tmp_env.close()
 
     # Determine number of demos
