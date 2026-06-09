@@ -1915,9 +1915,6 @@ if __name__ == "__main__":
         robot_uids="panda_wristcam",
         
     )
-    if args.env_id == "StackCube-v1":
-        env_kwargs["light_randomization"] = True,  # Disable light randomization
-
     assert args.max_episode_steps != None, (
         "max_episode_steps must be specified as imitation learning algorithms task solve speed is dependent on the data you train on"
     )
