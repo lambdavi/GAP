@@ -1,0 +1,124 @@
+# Comprehensive Configuration File for Unified RGB+Depth+Segmentation Diffusion Policy Training
+# Updated with all arguments from train_unified_viz_fusion_adv.py
+
+# ---------------------------------------------------------------------------- #
+# Experiment Settings
+# ---------------------------------------------------------------------------- #
+exp_name: null                 # The name of this experiment (null will auto-generate based on config)
+seed: 1                         # Seed of the experiment
+torch_deterministic: true       # If toggled, `torch.backends.cudnn.deterministic=False`
+cuda: true                      # If toggled, cuda will be enabled by default
+track: true                     # If toggled, this experiment will be tracked with Weights and Biases
+capture_video: true             # Whether to capture videos of the agent performances
+sim_backend: "physx_cpu"        # The simulation backend to use for evaluation environments ("cpu" or "gpu")
+num_dataload_workers: 0         # The number of workers to use for loading the training data
+
+# ---------------------------------------------------------------------------- #
+# WandB Settings
+# ---------------------------------------------------------------------------- #
+wandb_project_name: "gap_corl_train" # The wandb's project name
+wandb_entity: null              # The entity (team) of wandb's project
+wandb_tags: ["debug"]    # Extra tags for wandb
+wandb_group: null
+# ---------------------------------------------------------------------------- #
+# Environment Settings
+# ---------------------------------------------------------------------------- #
+env_id: "StackCube-v1"          # The id of the environment
+obs_mode: "rgb"                 # Observation mode: "rgb", "depth", "segmentation", "rgb+depth", "rgb+segmentation", etc.
+control_mode: "pd_ee_delta_pos" # Control mode. Must match the demonstration dataset.
+max_episode_steps: 200          # Change the environments' max_episode_steps (null uses default)
+num_cameras: 2                  # Number of cameras in the environment
+goal_conditioning: false        # If toggled, use goal conditioning
+active_seg: false               # If toggled, only use the active segmentation mask (IDs 10-18)
+binary_segmentation: false      # If toggled, treat segmentation masks as binary (foreground vs background)
+mask_rgb: false               # If toggled, mask RGB observations with segmentation masks
+soft_segmentation: false      # If toggled, use soft segmentation masks (gaussian blobs) instead of binary masks
+include_velocity: false         # If toggled, include velocity observations
+# ---------------------------------------------------------------------------- #
+# Data Settings
+# ---------------------------------------------------------------------------- #
+#demo_path: "/beegfs-scratch/dbuoso/maniskill/demos/StackCube-v2/StackCube-v1/motionplanning/20251203_160409.rgb+segmentation.pd_ee_delta_pos.physx_cpu.h5" # Path to demo dataset
+demo_path: "/mnt/dbuoso/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5" # Path to demo dataset
+#demo_path: "/leonardo_work/IscrB_DRSoRo/dbuoso/maniskill/demos/StackCube-v2/StackCube-v1/motionplanning/trajectory_white_table.rgb+segmentation.pd_ee_delta_pos.physx_cpu.h5"
+num_demos: null # Number of trajectories to load (null loads all)
+demo_type: "motionplanning"     # Additional tag for demo type
+val_ratio: 0.00                 # The ratio of demonstrations to use for validation
+sampling_strategy: "uniform"        # Sampling strategy for action conditioning: "uniform" or "fps" (farthest point sampling)
+random_crop: false              # If toggled, use random crop augmentation during training
+
+# ---------------------------------------------------------------------------- #
+# Diffusion Policy & Model Architecture
+# ---------------------------------------------------------------------------- #
+lr: 0.0001                    # The learning rate of the diffusion policy
+obs_horizon: 2                  # Observation horizon (number of past observations to condition on)
+act_horizon: 8                  # Action horizon (number of actions to execute)
+pred_horizon: 16                # Prediction horizon (number of actions to predict)
+diffusion_step_embed_dim: 64    # Dimension of the diffusion step embedding
+unet_dims: [512, 1024, 2048]       # U-Net downsampling dimensions
+n_groups: 8                     # Number of groups for GroupNorm
+diffusion_scheduler: "DDPM"     # Diffusion scheduler: "DDPM" or "DDIM"
+num_diffusion_steps: 100        # Number of diffusion steps
+
+# Vision Encoder
+vision_model: "lerobot_resnet50" # Backbone: "plain_conv", "resnet18", "better_conv", "fast_resnet18", etc.
+pk_type: "per_id"               # Type of perfect keypoint extraction: 'per_id' or 'grouped_gripper'
+pk_use_pca: false                # If toggled, include PCA orientation in keypoint features
+pk_noise_std: 0.00              # Standard deviation of Gaussian noise to add to keypoints during training (not eval)
+pk_virtual_anchor: false        # If toggled, use virtual anchor (relative positions) instead of absolute positions in perfect keypoints
+fusion_mode: "late"             # Fusion strategy: 'early' (channel concat) or 'late' (separate encoders)
+separate_camera_weights: true   # If toggled, use separate weights for each camera in late fusion mode
+use_spatial_softmax: true       # If toggled, use spatial softmax in the model
+spatial_softmax_strategy: "vanilla" # Spatial softmax strategy: "vanilla" or "gaussian"
+spatial_softmax_version: "v1"
+temperature: 1             # Temperature parameter for spatial softmax
+num_keypoints: 16              # Number of keypoints for spatial softmax
+pretrained_encoder: true # If toggled, use a pretrained vision encoder
+freeze_backbone: true        # If toggled, freeze the backbone weights during training
+use_lora: false
+
+#pretrain_model: "r3m" # null = from scratch, resnet18 to load pretrained on imagenet, r3m to load r3m
+
+#pretrained_vision_encoder_path: "runs/PlaceSphere-v1-late-rgb--200-lerobot_resnet18-ss-van1--DDPM__1770976296/checkpoints/best_eval_success_once.pt" # White table pretr
+#pretrained_vision_encoder_path: "runs/PlaceSphere-v1-late-rgb--200-lerobot_resnet18-ss-van1--DDPM__1771260165/checkpoints/best_eval_success_once.pt" # White table pretr + all_kps
+
+
+#pretrained_vision_encoder_path: "runs/PlaceSphere-v1-late-rgb--200-lerobot_resnet50-ss-van1--DDPM__1771283277/checkpoints/best_eval_success_once.pt" # White table pretr + all_kps
+
+
+# ---------------------------------------------------------------------------- #
+# Training & Evaluation
+# ---------------------------------------------------------------------------- #
+total_iters: 50000             # Total timesteps of the experiment
+batch_size: 256               # Batch size
+#batch_size: 64               # Batch size
+log_freq: 1000                  # Frequency of logging metrics
+eval_freq: 5000                 # Frequency of evaluation
+gradient_accumulation_steps: 1
+gradient_checkpointing: false
+additional_viz_freq: 5000      # Frequency of generating additional visualizations (attention maps, reconstruction)
+save_freq: null                 # Frequency of saving checkpoints (null saves only best)
+num_eval_episodes: 100          # Number of episodes to evaluate
+num_eval_envs: 10               # Number of parallel environments for evaluation
+warmup_iters: 0               # Number of warmup iterations for learning rate scheduling
+warmup_then_freeze: false      # If toggled, freeze the vision model after warmup_iters
+# ---------------------------------------------------------------------------- #
+# Segmentation Model Settings
+# ---------------------------------------------------------------------------- #
+use_predicted_seg_dataset: false # If toggled, use the predicted segmentation from the dataset instead of ground truth
+#seg_model_path: "check_seg/segmentation_unet.pth"          # Path to the pretrained segmentation model for inference
+seg_model_path: null      # Path to the pretrained segmentation model for inference
+seg_num_classes: 4             # Number of classes for the segmentation model
+
+# ---------------------------------------------------------------------------- #
+# Loss Functions
+# ---------------------------------------------------------------------------- #
+loss_func: "mse"                # Loss function: "mse", "l1", etc.
+use_mask_loss: false           # Activates reconstruction loss (only with better_conv or resnet variants)
+mask_loss: "temp"               # Mask loss type: "dice", "bce", "mse", "wbce"
+mask_loss_weight: 0.3           # Weight of the mask reconstruction loss
+positive_weight: 20.0           # Positive class weight for weighted BCE loss
+decay_mask_loss: false          # If toggled, the mask loss weight will decay linearly to 0 over the course of training
+decay_end_iter: 10000          # The iteration at which the mask loss weight will reach 0 if decay_mask_loss is true
+kp_per_object: [2,2,2,2,2]    # Panda hand, left finger, right finger, cubeA, cubeB
+
+

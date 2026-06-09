@@ -1,0 +1,87 @@
+Logging to: runs/StackCube-v1-late-rgb--50-pr-ss-van1.0--DDPM__1780999998__42
+Include RGB: True, Include Depth: False, Include Segmentation: False, Include Goal: False
+Using Vanilla SpatialSoftmax. Each keypoint has (x, y), so token_dim=2.
+Using transformer encoder: False
+[MultiViewWrapperSplit] Mode: Independent Adapters (2 adapter networks)
+Velocity included in state: False
+DEBUG Agent.__init__: obs_state_dim=16
+DEBUG Agent.__init__: visual_feature_dim=128
+DEBUG Agent.__init__: cond_visual_dim=256
+DEBUG Agent.__init__: global_cond_dim=544
+number of parameters: 261.40M
+Visual Encoder Parameters: 30,479,520 (Trainable: 1,786,656)
+Total Parameters: 291,877,860 (Trainable: 263,184,996)
+Using Automatic Mixed Precision (AMP) with bfloat16
+Include RGB: True, Include Depth: False, Include Segmentation: False, Include Goal: False
+Using Vanilla SpatialSoftmax. Each keypoint has (x, y), so token_dim=2.
+Using transformer encoder: False
+[MultiViewWrapperSplit] Mode: Independent Adapters (2 adapter networks)
+Velocity included in state: False
+DEBUG Agent.__init__: obs_state_dim=16
+DEBUG Agent.__init__: visual_feature_dim=128
+DEBUG Agent.__init__: cond_visual_dim=256
+DEBUG Agent.__init__: global_cond_dim=544
+number of parameters: 261.40M
+Setting backbones to eval mode due to freeze_backbone=True
+  0%|          | 0/50000 [00:00<?, ?it/s]wandb: WARNING Step cannot be set when using tensorboard syncing. Please use `run.define_metric(...)` to define a custom metric to log your step values.
+Starting training...
+Warmup finished after 0 iterations. Resetting LR scheduler for main training.
+Setting backbones to eval mode due to freeze_backbone=True
+DEBUG: Found adapter latest_stats for cam 0
+DEBUG: Successfully extracted 16 keypoints for cam 0. Plotting...
+DEBUG: Found adapter latest_stats for cam 1
+DEBUG: Successfully extracted 16 keypoints for cam 1. Plotting...
+Saved spatial softmax visualization to runs/StackCube-v1-late-rgb--50-pr-ss-van1.0--DDPM__1780999998__42/visualizations/step_0
+Setting backbones to eval mode due to freeze_backbone=True
+Setting backbones to eval mode due to freeze_backbone=True
+100%|██████████| 100/100 [05:47<00:00,  3.48s/it]
+wandb: WARNING `fps` argument does not affect the frame rate of the video when providing a file path or raw bytes.
+Setting backbones to eval mode due to freeze_backbone=True
+Evaluated 100 episodes
+success_once: 0.0000
+return: 0.0000
+episode_len: 200.0000
+reward: 0.0000
+success_at_end: 0.0000
+Logged video 9.mp4 to wandb at step 0 (Success: 0.000)
+100%|██████████| 100/100 [05:40<00:00,  3.40s/it]it/s, loss=0.00445]
+Setting backbones to eval mode due to freeze_backbone=True
+DEBUG: Found adapter latest_stats for cam 0
+DEBUG: Successfully extracted 16 keypoints for cam 0. Plotting...
+DEBUG: Found adapter latest_stats for cam 1
+DEBUG: Successfully extracted 16 keypoints for cam 1. Plotting...
+Saved spatial softmax visualization to runs/StackCube-v1-late-rgb--50-pr-ss-van1.0--DDPM__1780999998__42/visualizations/step_5000
+Setting backbones to eval mode due to freeze_backbone=True
+Setting backbones to eval mode due to freeze_backbone=True
+wandb: WARNING `fps` argument does not affect the frame rate of the video when providing a file path or raw bytes.
+Setting backbones to eval mode due to freeze_backbone=True
+Evaluated 100 episodes
+success_once: 0.8000
+return: 46.3900
+episode_len: 200.0000
+reward: 0.2319
+success_at_end: 0.4500
+Logged video 19.mp4 to wandb at step 5000 (Success: 0.450)
+New best success_once_rate: 0.8000. Saving checkpoint.
+New best success_at_end_rate: 0.4500. Saving checkpoint.
+100%|██████████| 100/100 [05:39<00:00,  3.40s/it].53it/s, loss=0.0036]  
+Setting backbones to eval mode due to freeze_backbone=True
+DEBUG: Found adapter latest_stats for cam 0
+DEBUG: Successfully extracted 16 keypoints for cam 0. Plotting...
+DEBUG: Found adapter latest_stats for cam 1
+DEBUG: Successfully extracted 16 keypoints for cam 1. Plotting...
+Saved spatial softmax visualization to runs/StackCube-v1-late-rgb--50-pr-ss-van1.0--DDPM__1780999998__42/visualizations/step_10000
+Setting backbones to eval mode due to freeze_backbone=True
+Setting backbones to eval mode due to freeze_backbone=True
+wandb: WARNING `fps` argument does not affect the frame rate of the video when providing a file path or raw bytes.
+Setting backbones to eval mode due to freeze_backbone=True
+Evaluated 100 episodes
+success_once: 0.9000
+return: 63.0000
+episode_len: 200.0000
+reward: 0.3150
+success_at_end: 0.5300
+Logged video 29.mp4 to wandb at step 10000 (Success: 0.530)
+New best success_once_rate: 0.9000. Saving checkpoint.
+New best success_at_end_rate: 0.5300. Saving checkpoint.
+ 28%|██▊       | 13911/50000 [1:49:43<3:57:26,  2.53it/s, loss=0.0029]     
