@@ -98,8 +98,6 @@ additional_viz_freq: 5000      # Frequency of generating additional visualizatio
 save_freq: null                 # Frequency of saving checkpoints (null saves only best)
 num_eval_episodes: 100          # Number of episodes to evaluate
 num_eval_envs: 10               # Number of parallel environments for evaluation
-warmup_iters: 0               # Number of warmup iterations for learning rate scheduling
-warmup_then_freeze: false      # If toggled, freeze the vision model after warmup_iters
 # ---------------------------------------------------------------------------- #
 # Segmentation Model Settings
 # ---------------------------------------------------------------------------- #

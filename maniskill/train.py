@@ -50,23 +50,18 @@ from diffusion_policy.perfect_keypoint import PerfectKeypointBackbone as Standal
 from diffusion_policy.adapter import CameraPostAdapter, should_freeze_adapter_param
 from diffusion_policy.multiview_adapter import MultiViewWrapperAdvSplit
 import torch.nn as nn
-from diffusion_policy.gap_loss import GAPLoss 
 from diffusion_policy.utils import (
     MultiViewWrapperAdv,
     SoftDiceLoss,
     KeypointRegularizationLoss2 as KeypointRegularizationLoss,
     GroupedKeypointRegularizationLoss,
     SpatioTemporalRigidityLoss,
-    SpatioTemporalRigidityLoss as STRL,
     IterationBasedBatchSampler,
     build_state_obs_extractor,
     convert_obs,
     worker_init_fn,
 )
 
-from diffusion_policy.utils_new import (
-    SpatioTemporalRigidityLoss as STRL2,
-    ActionAwareGhostLossv2 as AAGL)
 import warnings
 
 
@@ -234,9 +229,6 @@ class Args:
     pk_virtual_anchor: bool = False
     """If toggled, remove absolute coordinates (centroids, midpoints) and only use relative ones (distances, orientations)."""
 
-    warmup_iters: int = 0
-    """Number of iterations for visual encoder warmup training (supervising keypoints with centroids)."""
-    
     # LoRA specific arguments
     use_lora: bool = False
     """if toggled, use LoRA (Low-Rank Adaptation) for fine-tuning the vision backbone"""
@@ -465,50 +457,10 @@ class SmallDemoDataset_DiffusionPolicy(Dataset):  # Load everything into memory
         obs_traj_dict_list = []
         for obs_traj_dict in trajectories["observations"]:
             normalize_demo_obs_camera_keys(obs_traj_dict)
-            # --- Warmup Centroids: Extract Segmentation From Raw Dict ---
-            # Even if obs_mode="rgb", we want segmentation for warmup ground truth.
-            warmup_segmentation = None
-            if args.warmup_iters > 0 and "sensor_data" in obs_traj_dict:
-                 try:
-                     segs = []
-                     # Iterate over sorted cameras to maintain consistency
-                     # ManiSkill structure: sensor_data -> cam_name -> segmentation
-                     cam_names = sorted(obs_traj_dict["sensor_data"].keys())
-                     
-                     for cam in cam_names:
-                         cam_data = obs_traj_dict["sensor_data"][cam]
-                         if "segmentation" in cam_data:
-                             segs.append(cam_data["segmentation"])
-                             
-                     if len(segs) > 0:
-                         # Each seg is (T, H, W, 1) usually
-                         # Transpose to (T, 1, H, W)
-                         segs_t = [np.transpose(s, (0, 3, 1, 2)) for s in segs]
-                         # Stack along camera dimension: (T, N_Cams, 1, H, W) -> squeeze -> (T, N_Cams, H, W)
-                         warmup_segmentation = np.concatenate(segs_t, axis=1)
-                         if warmup_segmentation.shape[2] == 1 and warmup_segmentation.ndim == 5:
-                              warmup_segmentation = warmup_segmentation.squeeze(2)
-                 except Exception as e:
-                     print(f"Failed to extract raw segmentation for warmup: {e}")
-
             _obs_traj_dict = reorder_keys(
                 obs_traj_dict, obs_space
             )  # key order in demo is different from key order in env obs
             _obs_traj_dict = obs_process_fn(_obs_traj_dict)
-
-            # --- Warmup Centroids ---
-            if args.warmup_iters > 0:
-                 try:
-                     # Prioritize the manually extracted segmentation (works for obs_mode="rgb")
-                     if warmup_segmentation is not None:
-                          _obs_traj_dict["warmup_segmentation"] = torch.from_numpy(warmup_segmentation.copy()).to(device=device, dtype=torch.float32)
-                     # Fallback to processed observation if available (obs_mode="segmentation")
-                     elif "segmentation" in _obs_traj_dict:
-                         # Assuming processed seg is (T, K, H, W)
-                         _obs_traj_dict["warmup_segmentation"] = _obs_traj_dict["segmentation"].clone().float()
-                 except Exception as e:
-                     print(f"Warmup centroid computation failed: {e}")
-            # ------------------------
 
             if self.include_depth:
                 _obs_traj_dict["depth"] = torch.Tensor(
@@ -833,7 +785,7 @@ class Agent(nn.Module):
         if self.include_depth:
             total_visual_channels += env.single_observation_space["depth"].shape[-1]
         if self.include_segmentation:
-            if not args.use_mask_loss and args.warmup_iters == 0:
+            if not args.use_mask_loss:
                 total_visual_channels += env.single_observation_space["segmentation"].shape[
                     -1
                 ]
@@ -869,7 +821,7 @@ class Agent(nn.Module):
         if self.include_depth:
             channels_per_cam += 1
         if self.include_segmentation:
-            if not args.use_mask_loss and args.warmup_iters == 0:
+            if not args.use_mask_loss:
                 channels_per_cam += 1 # Assuming binary/single-channel mask
         # 2. CALCULATE BACKBONE INPUT
         if args.fusion_mode == "late":
@@ -1288,23 +1240,6 @@ class Agent(nn.Module):
         global_cond_dim_calc = self.obs_horizon * (cond_visual_dim + obs_state_dim)
         print(f"DEBUG Agent.__init__: global_cond_dim={global_cond_dim_calc}")
 
-        # Setup SpatioTemporalRigidityLoss (for warmup/auxiliary)
-        self.id_to_kp_group = {}
-        current_idx = 0
-        for i, count in enumerate(args.kp_per_object):
-             oid = args.kp_object_ids[i]
-             indices = list(range(current_idx, current_idx + count))
-             self.id_to_kp_group[oid] = indices
-             current_idx += count
-
-        self.rigidity_loss_fn = GAPLoss(
-            num_cameras=args.num_cameras,
-            horizon=args.obs_horizon,
-            use_rigid_loss=False
-            #sep_threshold=0.1
-        )
-        
-
         if args.num_keypoints < sum(args.kp_per_object):
             print("Warning, ghost loss is buggy")
 
@@ -1447,7 +1382,7 @@ class Agent(nn.Module):
                 and args.spatial_softmax_strategy != "segmentation"
             ):
                 seg = seg / obs_seq["segmentation"][0].max()
-            if not args.use_mask_loss and args.warmup_iters == 0:
+            if not args.use_mask_loss:
                 seg = seg.view(B, self.obs_horizon, args.num_cameras, 1, 128, 128)
                 modalities.append(seg)
         grouped_imgs = torch.cat(modalities, dim=3)  # (B, obs_horizon, k, C, H, W)
@@ -1493,8 +1428,8 @@ class Agent(nn.Module):
         if hasattr(self, "aug") and not eval_mode:
             img_seq = self.aug(img_seq)  # (B*obs_horizon, C, H, W)
         #print("Encoding images with shape:", img_seq.shape)
-        if args.use_mask_loss or args.warmup_iters > 0:
-            if "kp" in args.mask_loss or "group" in args.mask_loss or "temp" in args.mask_loss or args.warmup_iters > 0:
+        if args.use_mask_loss:
+            if "kp" in args.mask_loss or "group" in args.mask_loss or "temp" in args.mask_loss:
                 visual_feature, keypoints, heatmaps = self.visual_encoder(
                     img_seq,
                     segmentation=seg_seq,
@@ -1927,10 +1862,6 @@ if __name__ == "__main__":
             print(f"Detected {total_demos} demos in {args.demo_path}")
 
     num_val = int(args.num_demos * args.val_ratio)
-    if args.warmup_iters > 0 and num_val == 0:
-        print("Warmup requested but val_ratio is 0. Allocating 10% (or at least 1) trajectories for separate warmup data.")
-        num_val = 10
-
     num_train = args.num_demos - num_val
     print(f"Splitting dataset: {num_train} training, {num_val} validation")
 
@@ -2719,12 +2650,6 @@ if __name__ == "__main__":
     last_tick = time.time()
     final_iter_decay = args.decay_end_iter
     print("Starting training...")
-    if args.warmup_iters > 0:
-        print(f"Warmup for {args.warmup_iters} iterations with GT keypoints (if available)")
-        warmup_iterator = None
-        if val_dataloader is not None:
-             warmup_iterator = iter(val_dataloader)
-
     for iteration, data_batch in enumerate(train_dataloader):
         timings["data_loading"] += time.time() - last_tick
         
@@ -2735,94 +2660,6 @@ if __name__ == "__main__":
                     data_batch[key][subkey] = data_batch[key][subkey].to(device, non_blocking=True)
             else:
                 data_batch[key] = data_batch[key].to(device, non_blocking=True)
-
-        # --- Warmup Logic ---
-        if iteration < args.warmup_iters:
-             if warmup_iterator is not None:
-                 try:
-                     data_batch = next(warmup_iterator)
-                 except StopIteration:
-                     warmup_iterator = iter(val_dataloader)
-                     data_batch = next(warmup_iterator)
-
-             # Check if we have segmentation for warmup
-             warmup_seg = None
-             if "warmup_segmentation" in data_batch["observations"]:
-                 warmup_seg = data_batch["observations"]["warmup_segmentation"]
-             elif "segmentation" in data_batch["observations"]:
-                 warmup_seg = data_batch["observations"]["segmentation"]
-                  
-             if warmup_seg is None:
-                 # Skip main training if warmup data is missing
-                 pbar.update(1)
-                 print("Missing seg")
-                 continue
-
-             if warmup_seg is not None:
-                  obs_seq = data_batch["observations"]
-                  
-                  # Feature Extraction (Only Encoder)
-                  _, _, keypoints, _ = agent.encode_obs(obs_seq, eval_mode=False)
-                  
-                  if keypoints is None:
-                      pbar.update(1)
-                      continue
-                      
-                  if keypoints is not None:
-                        # Prepare inputs for Rigidity Loss
-                        # keypoints: (B*T, Flat_Dim) -> (B*T, Flat_Dim) [Expected]
-                        
-                        # segmentation: (B, T, Cams, H, W) -> Flatten to (B*T, Cams, H, W)
-                        B, T, C, H, W = warmup_seg.shape
-                        flat_masks = warmup_seg.reshape(B*T, C, H, W)
-                        
-                        total_mask_loss, total_sep_loss, total_magnet_loss, total_dynamic_rigid_loss = agent.rigidity_loss_fn(keypoints, flat_masks, agent.id_to_kp_group)
-                        
-                        warmup_loss = total_mask_loss + total_sep_loss + total_magnet_loss + total_dynamic_rigid_loss
-
-                        actions = data_batch["actions"] # Shape: (B, T, Action_Dim)
-                        # Flatten actions to match keypoints: (B*T, Action_Dim)
-                        target_action = actions[:, 0, :] # Shape: (256, 4)                            
-                        # Calculate Ghost Loss
-                        # Assumes agent.ghost_loss_fn is your ActionAwareGhostLoss module
-                        #ghost_loss = agent.ghost_loss_fn(keypoints, target_action)
-                        #warmup_loss = 100*ghost_loss
-                        ghost_loss = torch.tensor([0.0])
-                        optimizer.zero_grad()
-                        if isinstance(warmup_loss, torch.Tensor) and warmup_loss.requires_grad:
-                            warmup_loss.backward()
-                            optimizer.step()
-                            lr_scheduler.step()
-                        else:
-                            # If no loss (e.g. no valid keypoints/masks), just step to keep sync
-                            lr_scheduler.step()
-                        
-                        pbar.set_postfix({"warmup_loss": warmup_loss.item() if isinstance(warmup_loss, torch.Tensor) else warmup_loss})
-                        pbar.update(1)
-                        
-                        if args.track and iteration % args.log_freq == 0:
-                            wandb.log({"pretrain/warmup_loss": warmup_loss.item() if isinstance(warmup_loss, torch.Tensor) else warmup_loss, 
-                                       "pretrain/mask_loss": total_mask_loss.item() if isinstance(total_mask_loss, torch.Tensor) else total_mask_loss,
-                                       "pretrain/sep_loss": total_sep_loss.item() if isinstance(total_sep_loss, torch.Tensor) else total_sep_loss,
-                                       "pretrain/magnet_loss": total_magnet_loss.item() if isinstance(total_magnet_loss, torch.Tensor) else total_magnet_loss, 
-                                       "pretrain/dynamic_rigid_loss": total_dynamic_rigid_loss.item() if isinstance(total_dynamic_rigid_loss, torch.Tensor) else total_dynamic_rigid_loss,
-                                       "pretrain/ghost_loss": ghost_loss.item() if isinstance(ghost_loss, torch.Tensor) else ghost_loss}, step=iteration)
-                        
-                        ema.step(agent.parameters())
-                        continue
-        
-        # --- End of Warmup Handling ---
-        # Reset Scheduler if we just finished warmup
-        if iteration == args.warmup_iters:
-            print(f"Warmup finished after {args.warmup_iters} iterations. Resetting LR scheduler for main training.")
-            # Re-initialize scheduler to give the full model (U-Net) a proper warmup
-            lr_scheduler = get_scheduler(
-                name="cosine",
-                optimizer=optimizer,
-                num_warmup_steps=500,
-                num_training_steps=args.total_iters - args.warmup_iters,
-            )
-        # --------------------
 
         # Decay mask loss weight linearly
         if args.decay_mask_loss:
