@@ -28,7 +28,6 @@ obs_mode: "rgb"                 # Observation mode: "rgb", "depth", "segmentatio
 control_mode: "pd_ee_delta_pose" # Control mode. Must match the demonstration dataset.
 max_episode_steps: 200          # Change the environments' max_episode_steps (null uses default)
 num_cameras: 2                  # Number of cameras in the environment
-goal_conditioning: false        # If toggled, use goal conditioning
 active_seg: true               # If toggled, only use the active segmentation mask (IDs 10-18)
 binary_segmentation: false      # If toggled, treat segmentation masks as binary (foreground vs background)
 mask_rgb: false               # If toggled, mask RGB observations with segmentation masks

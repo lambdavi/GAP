@@ -44,15 +44,11 @@ class FlattenUnifiedObservationWrapper(gym.ObservationWrapper):
         state (bool): Whether to include state data in the observation
         active_seg (bool): Whether to filter segmentation masks to only keep IDs 10-18 (excluding goal_region)
         soft_segmentation (bool): Whether to use soft segmentation masks (gaussian blobs) instead of binary masks
-        goal_conditioning (bool): Whether to include goal conditioning
-        eval_episodes (List): List of evaluation episodes for goal conditioning
-        goal_images (List): List of goal images for goal conditioning
 
     Note that the returned observations will have "rgb", "depth", "segmentation", and "state" keys depending on the flags.
     """
 
-    def __init__(self, env, rgb=True, depth=True, segmentation=True, binary_segmentation=False, mask_loss=False, state=True, include_velocity=True, active_seg=False, soft_segmentation=False,
-                 goal_conditioning=False, eval_episodes=None, goal_images=None) -> None:
+    def __init__(self, env, rgb=True, depth=True, segmentation=True, binary_segmentation=False, mask_loss=False, state=True, include_velocity=True, active_seg=False, soft_segmentation=False) -> None:
         self.base_env: BaseEnv = env.unwrapped
         super().__init__(env)
         self.include_rgb = rgb
@@ -63,10 +59,6 @@ class FlattenUnifiedObservationWrapper(gym.ObservationWrapper):
         self.include_velocity = include_velocity
         self.active_seg = active_seg
         self.soft_segmentation = soft_segmentation
-        self.goal_conditioning = goal_conditioning
-        self.eval_episodes = eval_episodes
-        self.goal_images = goal_images
-        self.current_episode_idx = 0
         
         # check if rgb/depth/segmentation data exists in first camera's sensor data
         first_cam = next(iter(self.base_env._init_raw_obs["sensor_data"].values()))
@@ -85,56 +77,10 @@ class FlattenUnifiedObservationWrapper(gym.ObservationWrapper):
         new_obs = self.observation(copy.deepcopy(self.base_env._init_raw_obs))
         self.base_env.update_obs_space(new_obs)
         self.observation_space = self.base_env.observation_space
-        
- 
-        # Update observation space to include goal if goal conditioning is enabled
-        if self.goal_conditioning:
-            self._update_obs_space_for_goal()
-    
-    def _update_obs_space_for_goal(self):
-        """Update observation space to include goal conditioning channels"""
-        if hasattr(self.env, 'single_observation_space'):
-            # For vectorized environments
-            obs_space = self.env.single_observation_space
-        else:
-            # For single environments
-            obs_space = self.env.observation_space
-        
-        # Add goal to observation space
-        if 'segmentation' in obs_space:
-            goal_segmentation_space = obs_space['segmentation']
-            obs_space['goal'] = goal_segmentation_space
-        elif 'rgb' in obs_space:
-            goal_rgb_space = obs_space['rgb']
-            obs_space['goal'] = goal_rgb_space
-        
-        # Update the observation space
-        if hasattr(self.env, 'single_observation_space'):
-            self.env.single_observation_space = obs_space
-        else:
-            self.env.observation_space = obs_space
 
     def reset(self, **kwargs):
-        """Reset environment using original reset kwargs from dataset if goal conditioning is enabled"""
-        if self.goal_conditioning and self.eval_episodes is not None and len(self.eval_episodes) > 0:
-            # Get the reset kwargs from the original episode
-            episode = self.eval_episodes[self.current_episode_idx % len(self.eval_episodes)]
-            reset_kwargs = episode["reset_kwargs"]
-            
-            # Reset with original parameters (this ensures identical initial state)
-            obs, info = self.env.reset(**reset_kwargs)
-            
-            # Move to next episode for next reset
-            self.current_episode_idx += 1
-            
-            # Add goal conditioning to observations
-            obs = self.observation(obs)
-            
-            return obs, info
-        else:
-            # Fallback to normal reset
-            obs, info = self.env.reset(**kwargs)
-            return self.observation(obs), info
+        obs, info = self.env.reset(**kwargs)
+        return self.observation(obs), info
 
     def observation(self, observation: Dict):
         sensor_data = observation.pop("sensor_data")
@@ -229,13 +175,6 @@ class FlattenUnifiedObservationWrapper(gym.ObservationWrapper):
             ret["depth"] = depth_images
         if self.include_segmentation:
             ret["segmentation"] = segmentation_images
-        
-        # Add goal conditioning if enabled
-        if self.goal_conditioning and self.goal_images is not None and len(self.goal_images) > 0:
-            goal_idx = (self.current_episode_idx - 1) % len(self.goal_images)
-            goal = self.goal_images[goal_idx]  # This should be a single image (C, H, W)
-            goal = goal.unsqueeze(0).permute(0, 2, 3, 1) # (1, C, H, W) -> (1, H, W, C)
-            ret["goal"] = goal
         
         return ret
 

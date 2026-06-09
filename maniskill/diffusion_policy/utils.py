@@ -704,19 +704,6 @@ def load_demo_dataset_modified(
     return dataset
 
 
-def load_evaluation_data(demo_path, start_idx, end_idx):
-    """Load evaluation episodes and goal images from dataset"""
-    import json
-    
-    # Load episode metadata
-    json_path = demo_path.replace(".h5", ".json")
-    with open(json_path, "r") as f:
-        json_data = json.load(f)
-    
-    eval_episodes = json_data["episodes"][start_idx:end_idx]
-    
-    return eval_episodes
-
 def dict_to_device(data, device):
     """
     Recursively move a dictionary of tensors to the specified device.

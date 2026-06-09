@@ -62,7 +62,6 @@ from diffusion_policy.utils import (
     build_state_obs_extractor,
     convert_obs,
     worker_init_fn,
-    load_evaluation_data,
 )
 
 from diffusion_policy.utils_new import (
@@ -161,8 +160,6 @@ class Args:
     num_cameras: int = 2
     # additional tags/configs for logging purposes to wandb and shared comparisons with other algorithms
     demo_type: Optional[str] = None
-    goal_conditioning: bool = False
-    """if toggled, use goal conditioning"""
     random_crop: bool = False
     """if toggled, use random crop augmentation during training"""
     active_seg: bool = False
@@ -360,18 +357,15 @@ class SmallDemoDataset_DiffusionPolicy(Dataset):  # Load everything into memory
         include_rgb,
         include_depth,
         include_segmentation,
-        include_goal,
         device,
         num_traj,
         start_idx=0,
-        num_eval_episodes=0,
         sampling_strategy="first",
         seed=None,
     ):
         self.include_rgb = include_rgb
         self.include_depth = include_depth
         self.include_segmentation = include_segmentation
-        self.include_goal = include_goal
         from diffusion_policy.utils import load_demo_dataset, TARGET_KEY_TO_SOURCE_KEY
 
         print(
@@ -379,7 +373,6 @@ class SmallDemoDataset_DiffusionPolicy(Dataset):  # Load everything into memory
             include_rgb,
             include_depth,
             include_segmentation,
-            include_goal,
             "Sampling Strategy:", sampling_strategy
         )
         
@@ -392,7 +385,7 @@ class SmallDemoDataset_DiffusionPolicy(Dataset):  # Load everything into memory
                 all_keys = sorted(list(f.keys()))
                 
             total_available = len(all_keys)
-            target_count = num_traj + num_eval_episodes
+            target_count = num_traj
             
             if target_count > total_available:
                 print(f"Warning: Requested {target_count} trajectories but only {total_available} available.")
@@ -470,9 +463,6 @@ class SmallDemoDataset_DiffusionPolicy(Dataset):  # Load everything into memory
         print("Raw trajectory loaded, beginning observation pre-processing...")
         # Pre-process the observations, make them align with the obs returned by the obs_wrapper
         obs_traj_dict_list = []
-        eval_observations = trajectories["observations"][num_traj:]
-        trajectories["actions"] = trajectories["actions"][:num_traj]
-        trajectories["observations"] = trajectories["observations"][:num_traj]
         for obs_traj_dict in trajectories["observations"]:
             normalize_demo_obs_camera_keys(obs_traj_dict)
             # --- Warmup Centroids: Extract Segmentation From Raw Dict ---
@@ -575,55 +565,10 @@ class SmallDemoDataset_DiffusionPolicy(Dataset):  # Load everything into memory
             _obs_traj_dict["state"] = torch.from_numpy(
                 np.asarray(_obs_traj_dict["state"], dtype=np.float32)
             ).to(device)
-            if self.include_goal:
-                if self.include_segmentation:
-                    _obs_traj_dict["goal"] = (
-                        _obs_traj_dict["segmentation"][-1]
-                        .repeat(len(_obs_traj_dict["segmentation"]), 1, 1, 1)
-                        .to(device)
-                    )
-                else:
-                    _obs_traj_dict["goal"] = (
-                        _obs_traj_dict["rgb"][-1]
-                        .repeat(len(_obs_traj_dict["rgb"]), 1, 1, 1)
-                        .to(device)
-                    )
             obs_traj_dict_list.append(_obs_traj_dict)
 
         trajectories["observations"] = obs_traj_dict_list
         self.obs_keys = list(_obs_traj_dict.keys())
-        # Pre-process the evaluation observations
-        self.eval_goal_images = []
-        for eval_obs_traj_dict in eval_observations:
-            normalize_demo_obs_camera_keys(eval_obs_traj_dict)
-            _eval_obs_traj_dict = reorder_keys(eval_obs_traj_dict, obs_space)
-            _eval_obs_traj_dict = obs_process_fn(_eval_obs_traj_dict)
-            if not include_segmentation:
-                self.eval_goal_images.append(
-                    torch.from_numpy(_eval_obs_traj_dict["rgb"][-1]).to(device=device)
-                )
-            else:
-                if args.active_seg:
-                    # Filter segmentation masks to only keep IDs 10-18 (excluding goal_region)
-                    seg_mask = _eval_obs_traj_dict["segmentation"][-1]
-                    # Create a mask for valid segmentation IDs (10-18)
-                    valid_mask = ((seg_mask >= 10) & (seg_mask <= 15)) | (
-                        seg_mask >= 18
-                    )
-                    # Set invalid pixels to 0 (background)
-                    seg_mask[~valid_mask] = 0
-                
-                    self.eval_goal_images.append(
-                        torch.from_numpy(seg_mask.astype(np.uint8)).to(
-                            device=device, dtype=torch.uint8
-                        )
-                    )
-                else:
-                    self.eval_goal_images.append(
-                        torch.from_numpy(
-                            _eval_obs_traj_dict["segmentation"][-1].astype(np.uint8)
-                        ).to(device=device, dtype=torch.uint8)
-                    )
 
         # Pre-process the actions
         for i in range(len(trajectories["actions"])):
@@ -868,7 +813,6 @@ class Agent(nn.Module):
         self.include_segmentation = (
             "segmentation" in env.single_observation_space.keys()
         )
-        self.include_goal = args.goal_conditioning
         self.num_cameras = args.num_cameras
         self.binary_segmentation = args.binary_segmentation
         self.mask_rgb = args.mask_rgb
@@ -882,7 +826,7 @@ class Agent(nn.Module):
             self.seg_model.eval()
 
         print(
-            f"Include RGB: {self.include_rgb}, Include Depth: {self.include_depth}, Include Segmentation: {self.include_segmentation}, Include Goal: {self.include_goal}"
+            f"Include RGB: {self.include_rgb}, Include Depth: {self.include_depth}, Include Segmentation: {self.include_segmentation}"
         )
         if self.include_rgb:
             total_visual_channels += env.single_observation_space["rgb"].shape[-1]
@@ -895,10 +839,6 @@ class Agent(nn.Module):
                 ]
             else:
                 pass # ! We don't need it because we are using it for the loss
-        if self.include_goal:
-            total_visual_channels += env.single_observation_space[
-                "rgb" if not self.include_segmentation else "segmentation"
-            ].shape[-1]
         if args.vision_model == "perfect_keypoint":
             if args.pk_type == "per_id":
                 num_objects = 7 # 10, 11, 12, 13, 18, 19, 20
@@ -1510,15 +1450,6 @@ class Agent(nn.Module):
             if not args.use_mask_loss and args.warmup_iters == 0:
                 seg = seg.view(B, self.obs_horizon, args.num_cameras, 1, 128, 128)
                 modalities.append(seg)
-        if self.include_goal:
-            if self.include_segmentation:
-                goal_img = (
-                    obs_seq["goal"].float() / obs_seq["goal"][0].max()
-                )  # (B, 1, H, W)
-            else:
-                goal_img = obs_seq["goal"].float() / 255.0  # (B, 3, H, W)
-
-            img_seq.append(goal_img)
         grouped_imgs = torch.cat(modalities, dim=3)  # (B, obs_horizon, k, C, H, W)
         H_img, W_img = grouped_imgs.shape[-2], grouped_imgs.shape[-1]
 
@@ -1679,8 +1610,6 @@ class Agent(nn.Module):
                 obs_seq["depth"] = obs_seq["depth"].permute(0, 1, 4, 2, 3)
             if self.include_segmentation:
                 obs_seq["segmentation"] = obs_seq["segmentation"].permute(0, 1, 4, 2, 3)
-            if self.include_goal:
-                obs_seq["goal"] = obs_seq["goal"].permute(0, 1, 4, 2, 3)
             
             # INFERENCE SEGMENTATION
             if hasattr(self, 'seg_model') and self.seg_model is not None and self.include_rgb:
@@ -1978,7 +1907,6 @@ if __name__ == "__main__":
     include_rgb = "rgb" in args.obs_mode
     include_depth = "depth" in args.obs_mode
     include_segmentation = "segmentation" in args.obs_mode
-    include_goal = args.goal_conditioning
     obs,_=tmp_env.reset()
     tmp_env.close()
 
@@ -2013,11 +1941,9 @@ if __name__ == "__main__":
         include_rgb=include_rgb,
         include_depth=include_depth,
         include_segmentation=include_segmentation,
-        include_goal=include_goal,
         device=device,
         num_traj=num_train,
         start_idx=0,
-        num_eval_episodes=0, # User requested to remove extra trajectories loading
         sampling_strategy=args.sampling_strategy,
         seed=args.seed,
     )
@@ -2030,11 +1956,9 @@ if __name__ == "__main__":
             include_rgb=include_rgb,
             include_depth=include_depth,
             include_segmentation=include_segmentation,
-            include_goal=include_goal,
             device=device,
             num_traj=num_val,
             start_idx=num_train,
-            num_eval_episodes=0,
             sampling_strategy=args.sampling_strategy,
             seed=args.seed,
         )
@@ -2060,19 +1984,6 @@ if __name__ == "__main__":
         worker_init_fn=lambda worker_id: worker_init_fn(worker_id, base_seed=args.seed),
         persistent_workers=(args.num_dataload_workers > 0),
     )
-    # Load evaluation data ONCE, outside the wrapper function
-    if args.goal_conditioning:
-        print("Loading evaluation episodes and goal images")
-        eval_episodes = load_evaluation_data(
-            args.demo_path, args.num_demos, args.num_demos + args.num_eval_episodes
-        )
-        print(f"Loaded {len(dataset.eval_goal_images)} evaluation goal images")
-        goal_images = dataset.eval_goal_images
-        print(f"Loaded {len(goal_images)} evaluation goal images")
-    else:
-        eval_episodes = None
-        goal_images = None
-
     # Create a wrapper function that respects obs_mode and passes the active_seg parameter
     def create_wrapper(env):
         include_rgb = "rgb" in args.obs_mode
@@ -2088,9 +1999,6 @@ if __name__ == "__main__":
             include_velocity=args.include_velocity,
             active_seg=args.active_seg,
             soft_segmentation=args.soft_segmentation,
-            goal_conditioning=args.goal_conditioning,
-            eval_episodes=eval_episodes,
-            goal_images=goal_images,
         )
         return flattened_env
 
@@ -2116,8 +2024,6 @@ if __name__ == "__main__":
             env_horizon=args.max_episode_steps,
         )
         tags = ["diffusion_policy", args.obs_mode]
-        if args.goal_conditioning:
-            tags.append("goal_conditioning")
         if args.active_seg:
             tags.append("active_seg")
         tags += args.wandb_tags
