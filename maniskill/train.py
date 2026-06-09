@@ -2750,56 +2750,7 @@ if __name__ == "__main__":
     evaluate_and_save_best(args.total_iters)
     log_metrics(args.total_iters)
 
-    # --- Cross-Simulation Evaluation ---
-    if args.env_id == "StackCube-v1":
-        if "v1" in args.env_id:
-            target_env_id = args.env_id.replace("v1", "v2")
-        elif "v2" in args.env_id:
-            target_env_id = args.env_id.replace("v2", "v1")
-        else:
-            target_env_id = None
-            
-        if target_env_id is not None:
-            print(f"\n--- Starting Cross-Simulation Evaluation on {target_env_id} ---")
-            try:
-                # Create new evaluation environments
-                cross_envs = make_eval_envs(
-                    target_env_id,
-                    args.num_eval_envs,
-                    args.sim_backend,
-                    env_kwargs,
-                    other_kwargs,
-                    video_dir=os.path.join(base_log_path, f"videos_{target_env_id}") if args.capture_video else None,
-                    wrappers=[create_wrapper],
-                )
-                
-                # Evaluate
-                cross_metrics = evaluate(
-                    args.num_eval_episodes, ema_agent, cross_envs, device, args.sim_backend
-                )
-                
-                print(f"Cross-Eval {target_env_id}: Evaluated {len(cross_metrics['success_at_end'])} episodes")
-                
-                # Log metrics
-                for k in cross_metrics.keys():
-                    mean_val = np.mean(cross_metrics[k])
-                    print(f"Cross-Eval {k}: {mean_val:.4f}")
-                    if args.track and is_main_process:
-                        import wandb
-                        wandb.log({f"eval/cross_sim/{target_env_id}/{k}": mean_val}, step=args.total_iters)
-                    writer.add_scalar(f"eval/cross_sim/{target_env_id}/{k}", mean_val, args.total_iters)
-                
-                # Save a video if possible (reuse existing logic if compatible or just skip for now)
-                # log_best_video_to_wandb(args.total_iters, cross_metrics) # Might need adjustment for key names if dependent on env_id
-                
-                cross_envs.close()
-                
-            except Exception as e:
-                print(f"Cross-simulation evaluation failed: {e}")
-                import traceback
-                traceback.print_exc()
 
-    envs.close()
     writer.close()
 
 
