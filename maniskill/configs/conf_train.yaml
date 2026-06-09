@@ -110,12 +110,5 @@ seg_num_classes: 4             # Number of classes for the segmentation model
 # Loss Functions
 # ---------------------------------------------------------------------------- #
 loss_func: "mse"                # Loss function: "mse", "l1", etc.
-use_mask_loss: false           # Activates reconstruction loss (only with better_conv or resnet variants)
-mask_loss: "temp"               # Mask loss type: "dice", "bce", "mse", "wbce"
-mask_loss_weight: 0.3           # Weight of the mask reconstruction loss
-positive_weight: 20.0           # Positive class weight for weighted BCE loss
-decay_mask_loss: false          # If toggled, the mask loss weight will decay linearly to 0 over the course of training
-decay_end_iter: 10000          # The iteration at which the mask loss weight will reach 0 if decay_mask_loss is true
-kp_per_object: [2,2,2,2,2]    # Panda hand, left finger, right finger, cubeA, cubeB
 
 

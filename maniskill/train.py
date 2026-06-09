@@ -37,11 +37,8 @@ from torch.utils.data.sampler import BatchSampler, RandomSampler
 from torch.utils.tensorboard import SummaryWriter
 
 from diffusion_policy.conditional_unet1d import ConditionalUnet1D
-from diffusion_policy.simple_unet import SimpleUNet
 from diffusion_policy.evaluate import evaluate
 from diffusion_policy.make_env import make_eval_envs
-
-from diffusion_policy.conv_dec import MaskDecoder
 
 from diffusion_policy.cnn import LeRobotResNetBackbone
 from diffusion_policy.dino import DinoBackbone
@@ -51,13 +48,7 @@ from diffusion_policy.adapter import CameraPostAdapter, should_freeze_adapter_pa
 from diffusion_policy.multiview_adapter import MultiViewWrapperAdvSplit
 import torch.nn as nn
 from diffusion_policy.utils import (
-    MultiViewWrapperAdv,
-    SoftDiceLoss,
-    KeypointRegularizationLoss2 as KeypointRegularizationLoss,
-    GroupedKeypointRegularizationLoss,
-    SpatioTemporalRigidityLoss,
     IterationBasedBatchSampler,
-    build_state_obs_extractor,
     convert_obs,
     worker_init_fn,
 )
@@ -163,16 +154,8 @@ class Args:
     """if toggled, use soft segmentation masks (gaussian blobs) instead of binary masks"""
     vision_model: str = "plain_conv"
     """the convolutional backbone to use for the model. Can be "plain_conv" or "resnet18" or "better_conv."""
-    use_mask_loss: bool = False
-    """activates reconstruction loss. only usable with better_conv for now"""
-    mask_loss: str = "bce"
-    """the type of mask loss to use. Can be "dice" or other supported loss functions."""
     loss_func: str = "mse"
     """the loss function to use for training. Can be "mse", "l1", or other supported loss functions."""
-    decay_mask_loss: bool = False
-    """if toggled, the mask loss weight will decay linearly to 0 over the course of training"""
-    decay_end_iter: int = 40000
-    """the iteration at which the mask loss weight will reach 0 if decay_mask_loss is true"""
     val_ratio: float = 0.00
     """the ratio of demonstrations to use for validation"""
     sampling_strategy: str = "first"
@@ -187,10 +170,6 @@ class Args:
     """the spatial softmax strategy to use: \"vanilla\" or \"afa\"."""
     num_keypoints: int = 32
     """number of keypoints for spatial softmax"""
-    mask_loss_weight: float = 1.0
-    """the weight of the mask reconstruction loss"""
-    positive_weight: float = 1.0
-    """the positive class weight for weighted BCE loss"""
     fusion_mode: str = "early"
     """the fusion strategy for multiple cameras. 'early' (channel concat) or 'late' (separate encoders)."""
     separate_camera_weights: bool = False
@@ -214,11 +193,7 @@ class Args:
     seg_num_classes: int = 4
     """number of classes for the segmentation model"""
     pretrain_model: Optional[str] = None
-    kp_per_object: List[int] = field(default_factory=lambda: [2, 1, 1, 2, 2])
-    """number of keypoints per object"""
-    kp_object_ids: List[int] = field(default_factory=lambda: [10, 12, 13, 18, 19])
-    """the object IDs to extract keypoints from"""
-    
+
     # Perfect Keypoint specific arguments
     pk_type: str = "per_id"
     """Type of perfect keypoint extraction: 'per_id' (one keypoint per semantic ID) or 'grouped_gripper' (gripper parts merged into one object)"""
@@ -769,13 +744,7 @@ class Agent(nn.Module):
         self.binary_segmentation = args.binary_segmentation
         self.mask_rgb = args.mask_rgb
         
-        if args.seg_model_path is not None:
-            print(f"Loading segmentation model from {args.seg_model_path}")
-            n_classes = 1 if args.binary_segmentation else args.seg_num_classes
-            self.seg_model = SimpleUNet(n_channels=3, n_classes=n_classes)
-            # Load to CPU first, will be moved to device with the agent
-            self.seg_model.load_state_dict(torch.load(args.seg_model_path, map_location="cpu"))
-            self.seg_model.eval()
+        
 
         print(
             f"Include RGB: {self.include_rgb}, Include Depth: {self.include_depth}, Include Segmentation: {self.include_segmentation}"
@@ -785,12 +754,7 @@ class Agent(nn.Module):
         if self.include_depth:
             total_visual_channels += env.single_observation_space["depth"].shape[-1]
         if self.include_segmentation:
-            if not args.use_mask_loss:
-                total_visual_channels += env.single_observation_space["segmentation"].shape[
-                    -1
-                ]
-            else:
-                pass # ! We don't need it because we are using it for the loss
+            total_visual_channels += env.single_observation_space["segmentation"].shape[-1]
         if args.vision_model == "perfect_keypoint":
             if args.pk_type == "per_id":
                 num_objects = 7 # 10, 11, 12, 13, 18, 19, 20
@@ -821,8 +785,7 @@ class Agent(nn.Module):
         if self.include_depth:
             channels_per_cam += 1
         if self.include_segmentation:
-            if not args.use_mask_loss:
-                channels_per_cam += 1 # Assuming binary/single-channel mask
+            channels_per_cam += 1
         # 2. CALCULATE BACKBONE INPUT
         if args.fusion_mode == "late":
             # Shared backbone sees ONE camera at a time
@@ -830,30 +793,6 @@ class Agent(nn.Module):
         else:
             # Backbone sees ALL cameras at once
             backbone_in = channels_per_cam * args.num_cameras
-        if args.use_mask_loss:
-            self.use_mask_loss_weight = args.mask_loss_weight if hasattr(args, "mask_loss_weight") else 1.0
-            print("Mask loss weight:", self.use_mask_loss_weight)
-            if "dice" in args.mask_loss:
-                self.mask_loss_fn = SoftDiceLoss()
-            elif "kp" in args.mask_loss and not "group" in args.mask_loss:
-                self.mask_loss_fn = KeypointRegularizationLoss()
-            elif "group" in args.mask_loss:
-                self.mask_loss_fn = GroupedKeypointRegularizationLoss()
-                self.kp_id_mapping = {}
-                current_kp_idx = 0
-                for obj_id, num_kps in zip(args.kp_object_ids, args.kp_per_object):
-                    self.kp_id_mapping[obj_id] = list(range(current_kp_idx, current_kp_idx + num_kps))
-                    current_kp_idx += num_kps
-                print("Keypoint ID Mapping:", self.kp_id_mapping)
-            elif "temp" in args.mask_loss:
-                self.mask_loss_fn = SpatioTemporalRigidityLoss(num_cameras=args.num_cameras, horizon=args.obs_horizon)
-                self.kp_id_mapping = {}
-                current_kp_idx = 0
-                for obj_id, num_kps in zip(args.kp_object_ids, args.kp_per_object):
-                    self.kp_id_mapping[obj_id] = list(range(current_kp_idx, current_kp_idx + num_kps))
-                    current_kp_idx += num_kps
-                print("Keypoint ID Mapping:", self.kp_id_mapping) 
-            
         # --- New Modular Split Backbone Architecture ---
         feature_dim = 512 # Fallback
         use_split_wrapper = True
@@ -1218,17 +1157,6 @@ class Agent(nn.Module):
                 for backbone in self.visual_encoder.backbones:
                     freeze(backbone)
         """
-        if args.use_mask_loss:
-            decoder_in_channels = self.visual_encoder.feature_map_channels
-            if "resnet18" in args.vision_model:
-                if "fast_accurate" not in args.vision_model:
-                    self.mask_decoder = MaskDecoder(in_channels=decoder_in_channels, out_channels=2)
-                else:
-                    self.mask_decoder = MaskDecoder(in_channels=64, out_channels=2)
-            else:
-                self.mask_decoder = MaskDecoder(in_channels=128, out_channels=2)
-            assert "segmentation" in args.obs_mode
-        
         cond_visual_dim = visual_feature_dim if args.fusion_mode == "early" else visual_feature_dim * args.num_cameras
         
         # DEBUG
@@ -1239,9 +1167,6 @@ class Agent(nn.Module):
         
         global_cond_dim_calc = self.obs_horizon * (cond_visual_dim + obs_state_dim)
         print(f"DEBUG Agent.__init__: global_cond_dim={global_cond_dim_calc}")
-
-        if args.num_keypoints < sum(args.kp_per_object):
-            print("Warning, ghost loss is buggy")
 
         self.noise_pred_net = ConditionalUnet1D(
             input_dim=self.act_dim,  # act_horizon is not used (U-Net doesn't care)
@@ -1377,55 +1302,30 @@ class Agent(nn.Module):
             seg = obs_seq["segmentation"].float()  # (B, obs_horizon, 1*k, H, W)
             if args.vision_model != "perfect_keypoint":
                 seg = seg / obs_seq["segmentation"][0].max()
-            if not args.use_mask_loss:
-                seg = seg.view(B, self.obs_horizon, args.num_cameras, 1, 128, 128)
-                modalities.append(seg)
+            seg = seg.view(B, self.obs_horizon, args.num_cameras, 1, 128, 128)
+            modalities.append(seg)
         grouped_imgs = torch.cat(modalities, dim=3)  # (B, obs_horizon, k, C, H, W)
 
         img_seq = grouped_imgs.flatten(2, 3)
-        #img_seq = torch.cat(img_seq, dim=2)  # (B, obs_horizon, C, H, W), C=4*k
         batch_size = img_seq.shape[0]
         img_seq = img_seq.flatten(end_dim=1)  # (B*obs_horizon, C, H, W)
-        feature_map = None
-        heatmaps = None
-        keypoints = None
         if hasattr(self, "aug") and not eval_mode:
-            img_seq = self.aug(img_seq)  # (B*obs_horizon, C, H, W)
-        #print("Encoding images with shape:", img_seq.shape)
-        if args.use_mask_loss:
-            if "kp" in args.mask_loss or "group" in args.mask_loss or "temp" in args.mask_loss:
-                visual_feature, keypoints, heatmaps = self.visual_encoder(
-                    img_seq,
-                    eval_mode=eval_mode,
-                    return_features=False,
-                    return_heatmaps=True,
-                )
-            else:
-                visual_feature, feature_map = self.visual_encoder(
-                    img_seq,
-                    eval_mode=eval_mode,
-                    return_features=True,
-                )
-        else:
-            visual_feature = self.visual_encoder(img_seq, eval_mode=eval_mode)
+            img_seq = self.aug(img_seq)
+        visual_feature = self.visual_encoder(img_seq, eval_mode=eval_mode)
         visual_feature = visual_feature.reshape(
             batch_size, self.obs_horizon, visual_feature.shape[1]
-        )  # (B, obs_horizon, D)
-
+        )
 
         feature = torch.cat(
             (visual_feature, obs_seq["state"]), dim=-1
-        )  # (B, obs_horizon, D+obs_state_dim)
+        )
 
-        return feature.flatten(start_dim=1), feature_map, keypoints,  heatmaps  # (B, obs_horizon * (D+obs_state_dim))
+        return feature.flatten(start_dim=1)
 
     def compute_loss(self, obs_seq, action_seq):
         B = obs_seq["state"].shape[0]
 
-        # observation as FiLM conditioning
-        obs_cond, feature_map, keypoints, heatmaps = self.encode_obs(
-            obs_seq, eval_mode=False
-        )  # (B, obs_horizon * obs_dim)
+        obs_cond = self.encode_obs(obs_seq, eval_mode=False)
         # sample noise to add to actions
         noise = torch.randn((B, self.pred_horizon, self.act_dim), device=device)
 
@@ -1442,51 +1342,9 @@ class Agent(nn.Module):
         noise_pred = self.noise_pred_net(
             noisy_action_seq, timesteps, global_cond=obs_cond
         )
-        loss_recon = 0.0
-        if feature_map is not None and args.use_mask_loss:
-            #print("Using mask reconstruction loss")
-            #print("Feature map:", feature_map.shape) # (B*obs_horizon, 128, 32, 32)
-            mask_logits = self.mask_decoder(feature_map)
-            #print("Mask_logits", mask_logits.shape) # (B*obs_horizon, 1, 128, 128)
-            #print("obs_seq.shape", obs_seq["segmentation"].shape)
-            gt_mask = obs_seq["segmentation"].float()
-            gt_mask = (gt_mask.flatten(0,1) > 0).float()  # (B*obs_horizon, k, H, W) -> Binary mask
-            #print("Gt_mask", gt_mask.shape)
-            loss_components = args.mask_loss.split("+")
-            for loss_name in loss_components:
-                if loss_name == "bce":
-                    loss_recon += F.binary_cross_entropy_with_logits(mask_logits, gt_mask)
-                elif loss_name == "mse":
-                    loss_recon += F.mse_loss(torch.sigmoid(mask_logits), gt_mask)
-                elif loss_name == "dice":
-                    loss_recon += self.mask_loss_fn(torch.sigmoid(mask_logits), gt_mask)
-                elif loss_name == "wbce":
-                    pos_weight = torch.tensor([args.positive_weight], device=mask_logits.device)
-                    loss_recon += F.binary_cross_entropy_with_logits(
-                        mask_logits, 
-                        gt_mask, 
-                        pos_weight=pos_weight
-                    )
-                else:
-                    raise ValueError(f"Invalid mask loss type: {loss_name} in {args.mask_loss}")
-        elif keypoints is not None and heatmaps is not None and args.use_mask_loss:
-            # Keypoint regularization loss
-            gt_mask = obs_seq["segmentation"].float()
-            if args.mask_loss == "kp":
-                gt_mask = (gt_mask.flatten(0,1) > 0).float()  # (B*obs_horizon, k, H, W) -> Binary mask
-                loss_mask, loss_sep = self.mask_loss_fn(keypoints, heatmaps, gt_mask)
-            elif "group" in args.mask_loss:
-                gt_mask = gt_mask.flatten(0,1)  # (B*obs_horizon, k, H, W)
-                loss_mask, loss_sep = self.mask_loss_fn(keypoints, heatmaps, gt_mask, self.kp_id_mapping)
-            elif "temp" in args.mask_loss:
-                gt_mask = gt_mask.flatten(0,1)  # (B*obs_horizon, k, H, W)
-                loss_mask, loss_sep,loss_magnet, loss_rigidity = self.mask_loss_fn(keypoints, gt_mask, self.kp_id_mapping)
-
-            loss_recon += loss_mask + loss_sep + loss_rigidity
-        
         if args.loss_func == "mse":
-            return F.mse_loss(noise_pred, noise), loss_recon
-        return F.l1_loss(noise_pred, noise), loss_recon
+            return F.mse_loss(noise_pred, noise)
+        return F.l1_loss(noise_pred, noise)
     
     def get_action(self, obs_seq):
         # init scheduler
@@ -1561,7 +1419,7 @@ class Agent(nn.Module):
                 
                 obs_seq["rgb"] = rgb.view(B, T, C_rgb, H, W)
 
-            obs_cond, _, _, _ = self.encode_obs(
+            obs_cond = self.encode_obs(
                 obs_seq, eval_mode=True
             )  # (B, obs_horizon * obs_dim)
 
@@ -1664,7 +1522,6 @@ if __name__ == "__main__":
             args.env_id,
             args.fusion_mode,
             safe_obs_mode,
-            f"rec-{args.mask_loss}" if args.use_mask_loss else "",
             demo_suffix,
             "pr" if args.pretrained_encoder else "" + "fz" if args.freeze_backbone else "" + args.vision_model,
             f"ss-{args.spatial_softmax_strategy[:3]}{args.temperature}" if args.use_spatial_softmax else "",
@@ -1886,7 +1743,6 @@ if __name__ == "__main__":
             depth=include_depth,
             segmentation=include_segmentation,
             binary_segmentation=args.binary_segmentation,
-            mask_loss=args.use_mask_loss,
             include_velocity=args.include_velocity,
             active_seg=args.active_seg,
             soft_segmentation=args.soft_segmentation,
@@ -2366,81 +2222,6 @@ if __name__ == "__main__":
         print(f"Saved spatial softmax visualization to {output_dir}")
         agent.train()
     
-    def visualize_reconstruction(iteration):
-        if not args.use_mask_loss or agent.mask_decoder is None:
-            return
-            
-        agent.eval()
-        dataloader = val_dataloader if val_dataloader is not None else train_dataloader
-        try:
-            batch = next(iter(dataloader))
-        except StopIteration:
-            return
-
-        obs_seq = batch['observations']
-        for k, v in obs_seq.items():
-            obs_seq[k] = v.to(device)
-            
-        with torch.no_grad():
-            # Get feature map
-            _, feature_map, _, _ = agent.encode_obs(obs_seq, eval_mode=True)
-            
-            if feature_map is None:
-                return
-                
-            # Get mask logits
-            mask_logits = agent.mask_decoder(feature_map)
-            mask_pred = torch.sigmoid(mask_logits)
-            
-            # Get GT mask
-            gt_mask = obs_seq["segmentation"].float()
-            gt_mask = (gt_mask.flatten(0,1) > 0).float()
-            
-        # Visualize the first sample in the batch
-        # mask_pred: (B*T, K, H, W)
-        # gt_mask: (B*T, K, H, W)
-        
-        K = mask_pred.shape[1]
-        
-        wandb_images = []
-        
-        # Visualize for the first sample
-        idx = 0
-        
-        for k in range(K):
-            pred_img = mask_pred[idx, k].cpu().numpy() # (H, W)
-            gt_img = gt_mask[idx, k].cpu().numpy()     # (H, W)
-            
-            # Create a combined image
-            # GT | Pred
-            
-            fig, ax = plt.subplots(1, 2, figsize=(6, 3))
-            ax[0].imshow(gt_img, cmap='gray', vmin=0, vmax=1)
-            ax[0].set_title(f"GT Mask Cam {k}")
-            ax[0].axis('off')
-            
-            ax[1].imshow(pred_img, cmap='gray', vmin=0, vmax=1)
-            ax[1].set_title(f"Pred Mask Cam {k}")
-            ax[1].axis('off')
-            
-            plt.tight_layout()
-            
-            # Convert to numpy image
-            fig.canvas.draw()
-            data = np.frombuffer(fig.canvas.buffer_rgba(), dtype=np.uint8)
-            data = data.reshape(fig.canvas.get_width_height()[::-1] + (4,))
-            data = data[..., :3]
-            plt.close(fig)
-            
-            if args.track:
-                wandb_images.append(wandb.Image(data, caption=f"Reconstruction Cam {k}"))
-                
-        if args.track and len(wandb_images) > 0:
-            wandb.log({"mask_reconstruction": wandb_images}, step=iteration)
-            print(f"Logged mask reconstruction to wandb at step {iteration}")
-            
-        agent.train()
-
     # define evaluation and logging functions
     def evaluate_and_save_best(iteration):
         if iteration % args.eval_freq == 0:
@@ -2448,8 +2229,6 @@ if __name__ == "__main__":
             if iteration % args.additional_viz_freq == 0:
                 if (args.use_spatial_softmax or args.vision_model == "perfect_keypoint") and args.spatial_softmax_strategy != "no":
                     visualize_attention(iteration)
-                if args.use_mask_loss:
-                    visualize_reconstruction(iteration)
             timings["additional_viz"] += time.time() - last_tick
             last_tick = time.time()
             ema.copy_to(ema_agent.parameters())
@@ -2493,7 +2272,6 @@ if __name__ == "__main__":
         ema_agent.eval()
         
         total_val_diff_loss = 0.0
-        total_val_rec_loss = 0.0
         num_batches = 0
         
         with torch.no_grad():
@@ -2509,8 +2287,7 @@ if __name__ == "__main__":
                 obs_seq = val_batch["observations"]
                 action_seq = val_batch["actions"]  # Shape: (B, T, Action_Dim)
                 
-                # Encode observations
-                obs_emb, feature_map, keypoints, heatmaps = ema_agent.encode_obs(obs_seq, eval_mode=True)
+                obs_emb = ema_agent.encode_obs(obs_seq, eval_mode=True)
                 
                 # Sample random timesteps
                 timesteps = torch.randint(
@@ -2534,50 +2311,20 @@ if __name__ == "__main__":
                 # Compute diffusion loss
                 val_diff_loss = F.mse_loss(pred_noise, noise)
                 total_val_diff_loss += val_diff_loss.item()
-                
-                # Compute reconstruction loss if applicable
-                val_rec_loss = 0.0
-                if args.use_mask_loss and feature_map is not None and hasattr(ema_agent, "mask_decoder"):
-                    # Reconstruct segmentation from visual features
-                    pred_seg = ema_agent.mask_decoder(feature_map)
-                    target_seg = val_batch["observations"].get("segmentation", None)
-                    if target_seg is not None:
-                        gt_mask = target_seg.float()
-                        gt_mask = (gt_mask.flatten(0, 1) > 0).float()  # Binary mask
-                        
-                        loss_components = args.mask_loss.split("+")
-                        for loss_name in loss_components:
-                            if loss_name == "bce":
-                                val_rec_loss += F.binary_cross_entropy_with_logits(pred_seg, gt_mask)
-                            elif loss_name == "mse":
-                                val_rec_loss += F.mse_loss(torch.sigmoid(pred_seg), gt_mask)
-                            elif loss_name == "dice" and hasattr(ema_agent, "mask_loss_fn"):
-                                val_rec_loss += ema_agent.mask_loss_fn(torch.sigmoid(pred_seg), gt_mask)
-                            elif loss_name == "wbce":
-                                pos_weight = torch.tensor([args.positive_weight], device=pred_seg.device)
-                                val_rec_loss += F.binary_cross_entropy_with_logits(
-                                    pred_seg, gt_mask, pos_weight=pos_weight
-                                )
-                        total_val_rec_loss += val_rec_loss.item()
-                
                 num_batches += 1
         
         timings["validation"] = timings.get("validation", 0.0) + time.time() - last_tick
         
         avg_val_diff_loss = total_val_diff_loss / num_batches if num_batches > 0 else 0.0
-        avg_val_rec_loss = total_val_rec_loss / num_batches if num_batches > 0 else 0.0
-        
-        # Log validation metrics
+
         writer.add_scalar("losses/val_diffusion_loss", avg_val_diff_loss, iteration)
-        writer.add_scalar("losses/val_reconstruction_loss", avg_val_rec_loss, iteration)
-        
+
         if args.track:
             wandb.log({
                 "losses/val_diffusion_loss": avg_val_diff_loss,
-                "losses/val_reconstruction_loss": avg_val_rec_loss,
             }, step=iteration)
-        
-        print(f"\n[Validation] Diffusion Loss: {avg_val_diff_loss:.6f}, Reconstruction Loss: {avg_val_rec_loss:.6f}\n")
+
+        print(f"\n[Validation] Diffusion Loss: {avg_val_diff_loss:.6f}\n")
         
         agent.train()  # Switch back to training mode
 
@@ -2589,9 +2336,6 @@ if __name__ == "__main__":
             )
             # After gradient accumulation, losses are floats
             writer.add_scalar("losses/diffusion_loss", diff_loss, iteration)
-            writer.add_scalar("losses/reconstruction_loss", rec_loss, iteration)
-            writer.add_scalar("losses/mask_loss_weight", current_mask_loss_weight, iteration)
-            writer.add_scalar("losses/total_loss", total_loss, iteration)
             for k, v in timings.items():
                 writer.add_scalar(f"time/{k}", v, iteration)
 
@@ -2601,7 +2345,6 @@ if __name__ == "__main__":
     agent.train()
     pbar = tqdm(total=args.total_iters)
     last_tick = time.time()
-    final_iter_decay = args.decay_end_iter
     print("Starting training...")
     for iteration, data_batch in enumerate(train_dataloader):
         timings["data_loading"] += time.time() - last_tick
@@ -2614,13 +2357,6 @@ if __name__ == "__main__":
             else:
                 data_batch[key] = data_batch[key].to(device, non_blocking=True)
 
-        # Decay mask loss weight linearly
-        if args.decay_mask_loss:
-            decay_factor = max(0, 1.0 - (iteration / args.decay_end_iter))
-            current_mask_loss_weight = args.mask_loss_weight * decay_factor
-        else:
-            current_mask_loss_weight = args.mask_loss_weight
-
         # GRADIENT ACCUMULATION with AMP
         # Split batch into micro-batches for memory efficiency
         optimizer.zero_grad()
@@ -2628,42 +2364,32 @@ if __name__ == "__main__":
         # Calculate micro-batch size
         micro_batch_size = args.batch_size // args.gradient_accumulation_steps
         accumulated_diff_loss = 0.0
-        accumulated_rec_loss = 0.0
-        
+
         last_tick = time.time()
         for accum_step in range(args.gradient_accumulation_steps):
-            # Slice micro-batch
             start_idx = accum_step * micro_batch_size
             end_idx = start_idx + micro_batch_size
-            
+
             micro_obs = {k: v[start_idx:end_idx] for k, v in data_batch["observations"].items()}
             micro_actions = data_batch["actions"][start_idx:end_idx]
-            
-            # Forward pass with AMP
+
             if args.use_amp:
                 with torch.amp.autocast('cuda', dtype=torch.bfloat16):
-                    diff_loss, rec_loss = agent.compute_loss(
+                    diff_loss = agent.compute_loss(
                         obs_seq=micro_obs,
                         action_seq=micro_actions,
                     )
-                    # Scale losses by accumulation steps
-                    total_loss = (diff_loss + current_mask_loss_weight * rec_loss) / args.gradient_accumulation_steps
-                
-                # Backward with gradient scaling
+                    total_loss = diff_loss / args.gradient_accumulation_steps
                 scaler.scale(total_loss).backward()
             else:
-                # Standard forward/backward without AMP
-                diff_loss, rec_loss = agent.compute_loss(
+                diff_loss = agent.compute_loss(
                     obs_seq=micro_obs,
                     action_seq=micro_actions,
                 )
-                total_loss = (diff_loss + current_mask_loss_weight * rec_loss) / args.gradient_accumulation_steps
+                total_loss = diff_loss / args.gradient_accumulation_steps
                 total_loss.backward()
-            
-            # Accumulate losses for logging
+
             accumulated_diff_loss += diff_loss.item()
-            # rec_loss might be a float or tensor depending on whether mask loss is used
-            accumulated_rec_loss += rec_loss if isinstance(rec_loss, (int, float)) else rec_loss.item()
         
         timings["forward"] += time.time() - last_tick
         
@@ -2680,8 +2406,7 @@ if __name__ == "__main__":
         
         # Use accumulated losses for logging
         diff_loss = accumulated_diff_loss / args.gradient_accumulation_steps
-        rec_loss = accumulated_rec_loss / args.gradient_accumulation_steps
-        total_loss = diff_loss + current_mask_loss_weight * rec_loss
+        total_loss = diff_loss
 
         # ema step
         last_tick = time.time()
