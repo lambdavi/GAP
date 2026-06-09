@@ -43,7 +43,6 @@ from diffusion_policy.make_env import make_eval_envs
 from diffusion_policy.cnn import LeRobotResNetBackbone
 from diffusion_policy.dino import DinoBackbone
 from diffusion_policy.vc1 import VC1Backbone
-from diffusion_policy.perfect_keypoint import PerfectKeypointBackbone as StandalonePerfectKeypointBackbone
 from diffusion_policy.adapter import CameraPostAdapter, should_freeze_adapter_param
 from diffusion_policy.multiview_adapter import MultiViewWrapperAdvSplit
 import torch.nn as nn
@@ -193,16 +192,6 @@ class Args:
     seg_num_classes: int = 4
     """number of classes for the segmentation model"""
     pretrain_model: Optional[str] = None
-
-    # Perfect Keypoint specific arguments
-    pk_type: str = "per_id"
-    """Type of perfect keypoint extraction: 'per_id' (one keypoint per semantic ID) or 'grouped_gripper' (gripper parts merged into one object)"""
-    pk_use_pca: bool = True
-    """If toggled, include PCA orientation in keypoint features. If False, only use centroids."""
-    pk_noise_std: float = 0.0
-    """Standard deviation of Gaussian noise to add to keypoints during training (not eval)."""
-    pk_virtual_anchor: bool = False
-    """If toggled, remove absolute coordinates (centroids, midpoints) and only use relative ones (distances, orientations)."""
 
     # LoRA specific arguments
     use_lora: bool = False
@@ -593,128 +582,6 @@ class SmallDemoDataset_DiffusionPolicy(Dataset):  # Load everything into memory
         return len(self.slices)
 
 
-class PerfectKeypointEncoder(nn.Module):
-    def __init__(self, num_objects=3, use_pca=True, noise_std=0.0, virtual_anchor=False, max_pixels=128*128):
-        super().__init__()
-        self.num_objects = num_objects
-        # Kept for backward compatibility with configs, but PCA is intentionally disabled.
-        self.use_pca = False
-        self.noise_std = noise_std
-        self.virtual_anchor = virtual_anchor
-        
-        # Node-only representation (no relational edges, no PCA orientation).
-        # Standard node: [cx, cy, vis]
-        # Virtual anchor node: [vis]
-        raw_node_dim = 1
-        
-        if self.virtual_anchor:
-            self.node_feat_dim = raw_node_dim
-        else:
-            self.node_feat_dim = 2 + raw_node_dim
-
-        node_dim = num_objects * self.node_feat_dim
-        self.output_dim = node_dim
-        
-        # Coordinate grids for PCA calculation (built once to save speed)
-        # Assuming 128x128 images. Adjust if needed.
-        y_grid, x_grid = torch.meshgrid(
-            torch.arange(128), torch.arange(128), indexing='ij'
-        )
-        # Normalize to [-1, 1] range immediately
-        self.register_buffer('pos_x', (x_grid.float() / 64.0) - 1.0)
-        self.register_buffer('pos_y', (y_grid.float() / 64.0) - 1.0)
-
-    def forward(self, masks, eval_mode=False):
-        """
-        masks: (B, Num_Objects, H, W)
-        Returns: (B, Output_Dim)
-        """
-        B, N, H, W = masks.shape
-        
-        # --- 1. Extract Nodes (Vectorized) ---
-        
-        # 1. Visibility Check
-        mask_sum = masks.sum(dim=(-1, -2)) # (B, N)
-        vis_mask = mask_sum >= 5 # (B, N)
-        
-        # Avoid division by zero
-        mask_sum_safe = mask_sum + 1e-6
-        weights = masks / mask_sum_safe.unsqueeze(-1).unsqueeze(-1) # (B, N, H, W)
-        
-        # 2. Centroid (Mean)
-        # pos_x, pos_y: (H, W) -> (1, 1, H, W)
-        pos_x_expanded = self.pos_x.unsqueeze(0).unsqueeze(0)
-        pos_y_expanded = self.pos_y.unsqueeze(0).unsqueeze(0)
-        
-        c_x = (pos_x_expanded * weights).sum(dim=(-1, -2)) # (B, N)
-        c_y = (pos_y_expanded * weights).sum(dim=(-1, -2)) # (B, N)
-        
-        # Apply visibility mask
-        vis_float = vis_mask.float()
-        c_x = c_x * vis_float
-        c_y = c_y * vis_float
-
-        # Stack nodes: (B, N, 3) -> [c_x, c_y, vis]
-        nodes = torch.stack([c_x, c_y, vis_float], dim=-1)
-
-        if self.training and self.noise_std > 0.0 and not eval_mode:
-            # Add noise only to coordinates (not visibility).
-            noise = torch.randn_like(nodes[:, :, :2]) * self.noise_std
-            nodes[:, :, :2] = nodes[:, :, :2] + noise
-
-        if self.virtual_anchor:
-            # Keep only [vis]
-            nodes_out = nodes[:, :, 2:]
-        else:
-            nodes_out = nodes
-
-        # Node-only output: no relational features.
-        return nodes_out.reshape(B, -1)
-
-class PerfectKeypointBackbone(nn.Module):
-    def __init__(self, pk_type="per_id", use_pca=True, noise_std=0.0, virtual_anchor=False):
-        super().__init__()
-        self.pk_type = pk_type
-        
-        if pk_type == "per_id":
-            # Target IDs: 10-13 (Gripper parts), 18 (CubeA), 19 (CubeB)
-            self.target_ids = [10, 11, 12, 13, 18, 19, 20]
-            num_objects = 7
-        elif pk_type == "grouped_gripper":
-            # Target IDs: [10,11,12,13] (Gripper), 18 (CubeA), 19 (CubeB)
-            # We will handle the grouping in forward
-            self.target_ids = ["gripper", 18, 19, 20]
-            num_objects = 4
-        else:
-            raise ValueError(f"Unknown pk_type: {pk_type}")
-            
-        self.encoder = PerfectKeypointEncoder(num_objects=num_objects, use_pca=use_pca, noise_std=noise_std, virtual_anchor=virtual_anchor)
-        self.out_dim = self.encoder.output_dim
-
-    def forward(self, x, eval_mode=False, return_features=False, return_heatmaps=False):
-        # x: (B, C, H, W)
-        # Assume segmentation is the last channel
-        seg = x[:, -1, :, :] # (B, H, W)
-        
-        masks = []
-        if self.pk_type == "per_id":
-            for tid in self.target_ids:
-                masks.append((seg == tid).float())
-        elif self.pk_type == "grouped_gripper":
-            # Gripper (IDs 10-13)
-            gripper_mask = ((seg >= 10) & (seg <= 13)).float()
-            masks.append(gripper_mask)
-            # Cube A
-            masks.append((seg == 18).float())
-            # Cube B
-            masks.append((seg == 19).float())
-            # Additional tracked object
-            masks.append((seg == 20).float())
-
-        masks = torch.stack(masks, dim=1) # (B, N, H, W)
-        return self.encoder(masks, eval_mode=eval_mode)
-
-
 class Agent(nn.Module):
     def __init__(self, env: VectorEnv, args: Args):
         super().__init__()
@@ -755,25 +622,7 @@ class Agent(nn.Module):
             total_visual_channels += env.single_observation_space["depth"].shape[-1]
         if self.include_segmentation:
             total_visual_channels += env.single_observation_space["segmentation"].shape[-1]
-        if args.vision_model == "perfect_keypoint":
-            if args.pk_type == "per_id":
-                num_objects = 7 # 10, 11, 12, 13, 18, 19, 20
-            elif args.pk_type == "grouped_gripper":
-                num_objects = 4 # Gripper, CubeA, CubeB, ID20
-            else:
-                raise ValueError(f"Unknown pk_type: {args.pk_type}")
-            
-            # Node-only perfect keypoints: no PCA and no edge terms.
-            raw_node_dim = 1
-            if args.pk_virtual_anchor:
-                node_feat_dim = raw_node_dim
-            else:
-                node_feat_dim = 2 + raw_node_dim
-                
-            node_dim = num_objects * node_feat_dim
-            visual_feature_dim = node_dim
-            print(f"DEBUG: PerfectKeypoint (node-only) - num_objects={num_objects}, virtual_anchor={args.pk_virtual_anchor}, visual_feature_dim={visual_feature_dim}")
-        elif args.fusion_mode == "late":
+        if args.fusion_mode == "late":
             visual_feature_dim = 256 // args.num_cameras
         else:
             visual_feature_dim = 256
@@ -795,28 +644,8 @@ class Agent(nn.Module):
             backbone_in = channels_per_cam * args.num_cameras
         # --- New Modular Split Backbone Architecture ---
         feature_dim = 512 # Fallback
-        use_split_wrapper = True
 
-        if args.vision_model == "perfect_keypoint":
-            # Perfect keypoints are already compact features and do not produce CNN feature maps
-            # for CameraPostAdapter, so we use the vector-backbone path in the split wrapper.
-            self.backbone = StandalonePerfectKeypointBackbone(
-                pk_type=args.pk_type,
-                use_pca=args.pk_use_pca,
-                noise_std=args.pk_noise_std,
-                virtual_anchor=args.pk_virtual_anchor,
-            )
-            self.visual_encoder = MultiViewWrapperAdvSplit(
-                backbone=self.backbone,
-                post_adapter=None,
-                fusion_mode="late",
-                num_cameras=args.num_cameras,
-                separate_weights=args.separate_camera_weights,
-                fuse_cameras_strategy=args.fuse_cameras_strategy,
-            )
-            use_split_wrapper = False
-        
-        elif "lerobot" in args.vision_model:
+        if "lerobot" in args.vision_model:
             self.backbone = LeRobotResNetBackbone(
                 in_channels=backbone_in,
                 backbone=args.vision_model.split("_")[-1],
@@ -868,39 +697,33 @@ class Agent(nn.Module):
         else:
             raise NotImplementedError(f"Vision model {args.vision_model} not supported in the new split architecture")
 
-        if use_split_wrapper:
-            # Create one Post Adapter to be used by the multiview wrapper
-            post_adapter = CameraPostAdapter(
-                feature_dim=feature_dim,
-                out_dim=visual_feature_dim,  # e.g., 128 per camera
-                use_spatial_softmax=args.use_spatial_softmax,
-                spatial_softmax_strategy=args.spatial_softmax_strategy,
-                spatial_softmax_num_keypoints=(visual_feature_dim // 2) if not args.num_keypoints else args.num_keypoints,
-                temperature=args.temperature,
-                target_map_size=(32, 32),
-                use_post_adapter=args.use_post_adapter,
-                use_transformer=args.use_transformer,
-                last_act=args.post_adapter_last_act,
-                use_layer_norm=args.post_adapter_layer_norm,
-            )
+        # Create one Post Adapter to be used by the multiview wrapper
+        post_adapter = CameraPostAdapter(
+            feature_dim=feature_dim,
+            out_dim=visual_feature_dim,  # e.g., 128 per camera
+            use_spatial_softmax=args.use_spatial_softmax,
+            spatial_softmax_strategy=args.spatial_softmax_strategy,
+            spatial_softmax_num_keypoints=(visual_feature_dim // 2) if not args.num_keypoints else args.num_keypoints,
+            temperature=args.temperature,
+            target_map_size=(32, 32),
+            use_post_adapter=args.use_post_adapter,
+            use_transformer=args.use_transformer,
+            last_act=args.post_adapter_last_act,
+            use_layer_norm=args.post_adapter_layer_norm,
+        )
 
-            # The new combined wrapper
-            self.visual_encoder = MultiViewWrapperAdvSplit(
-                backbone=self.backbone,
-                post_adapter=post_adapter,
-                fusion_mode=args.fusion_mode,
-                num_cameras=args.num_cameras,
-                separate_weights=args.separate_camera_weights,
-                fuse_cameras_strategy=args.fuse_cameras_strategy,
-            )
-        elif args.vision_model == "perfect_keypoint":
-            feature_dim = self.backbone.out_dim
+        # The new combined wrapper
+        self.visual_encoder = MultiViewWrapperAdvSplit(
+            backbone=self.backbone,
+            post_adapter=post_adapter,
+            fusion_mode=args.fusion_mode,
+            num_cameras=args.num_cameras,
+            separate_weights=args.separate_camera_weights,
+            fuse_cameras_strategy=args.fuse_cameras_strategy,
+        )
 
         if args.pretrained_vision_encoder_path is not None and not args.load_policy:
-             if args.vision_model == "perfect_keypoint":
-                 print("Skipping pretrained vision encoder loading for perfect_keypoint backbone (no compatible state dict path expected).")
-             else:
-                 print(f"Loading vision encoder weights from {args.pretrained_vision_encoder_path}")
+             print(f"Loading vision encoder weights from {args.pretrained_vision_encoder_path}")
              state_dict = torch.load(args.pretrained_vision_encoder_path, map_location="cpu", weights_only=False)
              
              # Handle if the checkpoint is the whole agent or just the encoder
@@ -1216,7 +1039,7 @@ class Agent(nn.Module):
     def train(self, mode=True):
         """Override train to ensure frozen backbones and adapters stay frozen."""
         super().train(mode)
-        if hasattr(self, "visual_encoder") and args.freeze_backbone and (args.vision_model not in ["perfect_keypoint"]):
+        if hasattr(self, "visual_encoder") and args.freeze_backbone:
             print("Setting backbones to eval mode due to freeze_backbone=True")
             if hasattr(self.visual_encoder, "backbone"):
                 self.visual_encoder.backbone.freeze_backbone_func()
@@ -1300,8 +1123,7 @@ class Agent(nn.Module):
             modalities.append(depth)
         if self.include_segmentation:
             seg = obs_seq["segmentation"].float()  # (B, obs_horizon, 1*k, H, W)
-            if args.vision_model != "perfect_keypoint":
-                seg = seg / obs_seq["segmentation"][0].max()
+            seg = seg / obs_seq["segmentation"][0].max()
             seg = seg.view(B, self.obs_horizon, args.num_cameras, 1, 128, 128)
             modalities.append(seg)
         grouped_imgs = torch.cat(modalities, dim=3)  # (B, obs_horizon, k, C, H, W)
@@ -1936,10 +1758,6 @@ if __name__ == "__main__":
         import matplotlib.cm as cm  # <--- Ensured import
         import numpy as np
         
-        # SKIP if using virtual anchor (No absolute coords to draw)
-        if args.vision_model == "perfect_keypoint" and args.pk_virtual_anchor:
-            return 
-        
         # Only run if it's time to evaluate
         agent.eval()
         
@@ -2015,103 +1833,7 @@ if __name__ == "__main__":
                 idx = agent.obs_horizon - 1
 
             # --- ROBUST EXTRACTION ---
-            if args.vision_model == "perfect_keypoint":
-                if "segmentation" not in obs_seq:
-                    print(f"DEBUG: missing segmentation for perfect keypoint, cam {cam_idx}")
-                    continue
-
-                rgb_full = obs_seq["rgb"][0, -1].float()
-                seg_full = obs_seq["segmentation"][0, -1].float()
-                seg_channels_per_cam = max(1, seg_full.shape[0] // num_cameras)
-                seg_start_c = cam_idx * seg_channels_per_cam
-                seg_slice = seg_full[seg_start_c:seg_start_c+seg_channels_per_cam]
-
-                rgb_cam = rgb_full[start_c:start_c+3].unsqueeze(0)
-                if seg_channels_per_cam == 1:
-                    seg_cam = seg_slice[:1].unsqueeze(0)
-                else:
-                    # Decode per-camera one-hot segmentation to a single semantic-ID map.
-                    seg_cam = torch.argmax(seg_slice, dim=0, keepdim=True).float().unsqueeze(0)
-                inp = torch.cat([rgb_cam, seg_cam], dim=1)
-
-                kp_vec = backbone(inp, eval_mode=True)[0]
-                # Decode according to the actual encoder layout (node-only, no PCA).
-                node_feat_dim = getattr(backbone.encoder, "node_feat_dim", 3)
-                num_objects = getattr(backbone.encoder, "num_objects", 0)
-
-                visible_xy = []
-                for i in range(num_objects):
-                    base = i * node_feat_dim
-                    if base + node_feat_dim > kp_vec.shape[0]:
-                        break
-                    if node_feat_dim < 3:
-                        # Virtual-anchor style vectors do not include absolute (cx, cy).
-                        continue
-                    cx, cy, vis = kp_vec[base:base+3]
-                    if vis.item() > 0.5:
-                        visible_xy.append([cx.item(), cy.item()])
-
-                if len(visible_xy) > 0:
-                    expected_xy = torch.tensor(visible_xy, dtype=torch.float32)
-                else:
-                    # Fallback: derive centroids directly from segmentation so viz still works
-                    # even when semantic IDs are remapped/binary and backbone visibility is zero.
-                    fallback_xy = []
-
-                    if seg_channels_per_cam > 1:
-                        # One-hot/class-channel format: compute centroid per non-background class.
-                        class_map = torch.argmax(seg_slice, dim=0)
-                        for sid in torch.unique(class_map):
-                            sid_val = int(sid.item())
-                            if sid_val == 0:
-                                continue
-                            mask = class_map == sid
-                            if mask.sum().item() < 5:
-                                continue
-                            ys, xs = torch.where(mask)
-                            cx_pix = xs.float().mean().item()
-                            cy_pix = ys.float().mean().item()
-                            cx = (cx_pix / (W / 2.0)) - 1.0
-                            cy = (cy_pix / (H / 2.0)) - 1.0
-                            fallback_xy.append([cx, cy])
-                    else:
-                        seg_single = seg_slice[0]
-                        seg_max = float(seg_single.max().item())
-                        if seg_max > 1.5:
-                            # Semantic-ID map: centroid per visible ID.
-                            for sid in torch.unique(seg_single):
-                                sid_val = int(sid.item())
-                                if sid_val <= 0:
-                                    continue
-                                mask = seg_single == sid
-                                if mask.sum().item() < 5:
-                                    continue
-                                ys, xs = torch.where(mask)
-                                cx_pix = xs.float().mean().item()
-                                cy_pix = ys.float().mean().item()
-                                cx = (cx_pix / (W / 2.0)) - 1.0
-                                cy = (cy_pix / (H / 2.0)) - 1.0
-                                fallback_xy.append([cx, cy])
-                        else:
-                            # Binary mask: centroid per connected component.
-                            bin_mask = (seg_single.detach().cpu().numpy() > 0.5).astype(np.uint8)
-                            n_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(bin_mask, connectivity=8)
-                            for label_idx in range(1, n_labels):
-                                area = int(stats[label_idx, cv2.CC_STAT_AREA])
-                                if area < 5:
-                                    continue
-                                cx_pix, cy_pix = centroids[label_idx]
-                                cx = (float(cx_pix) / (W / 2.0)) - 1.0
-                                cy = (float(cy_pix) / (H / 2.0)) - 1.0
-                                fallback_xy.append([cx, cy])
-
-                    if len(fallback_xy) > 0:
-                        expected_xy = torch.tensor(fallback_xy, dtype=torch.float32)
-                        print(f"DEBUG: using fallback centroids ({len(fallback_xy)}) for cam {cam_idx}")
-                    else:
-                        print(f"DEBUG: no visible perfect keypoints for cam {cam_idx}")
-
-            elif has_post_adapters:
+            if has_post_adapters:
                 if len(post_adapters) == 1:
                     adapter = post_adapters[0]
                     if agent.visual_encoder.fusion_mode == "late":
@@ -2227,7 +1949,7 @@ if __name__ == "__main__":
         if iteration % args.eval_freq == 0:
             last_tick = time.time()
             if iteration % args.additional_viz_freq == 0:
-                if (args.use_spatial_softmax or args.vision_model == "perfect_keypoint") and args.spatial_softmax_strategy != "no":
+                if args.use_spatial_softmax and args.spatial_softmax_strategy != "no":
                     visualize_attention(iteration)
             timings["additional_viz"] += time.time() - last_tick
             last_tick = time.time()

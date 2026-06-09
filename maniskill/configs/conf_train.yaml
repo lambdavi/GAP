@@ -60,10 +60,6 @@ num_diffusion_steps: 100        # Number of diffusion steps
 
 # Vision Encoder
 vision_model: "lerobot_resnet50" # Backbone: "plain_conv", "resnet18", "better_conv", "fast_resnet18", etc.
-pk_type: "per_id"               # Type of perfect keypoint extraction: 'per_id' or 'grouped_gripper'
-pk_use_pca: false                # If toggled, include PCA orientation in keypoint features
-pk_noise_std: 0.00              # Standard deviation of Gaussian noise to add to keypoints during training (not eval)
-pk_virtual_anchor: false        # If toggled, use virtual anchor (relative positions) instead of absolute positions in perfect keypoints
 fusion_mode: "late"             # Fusion strategy: 'early' (channel concat) or 'late' (separate encoders)
 separate_camera_weights: true   # If toggled, use separate weights for each camera in late fusion mode
 use_spatial_softmax: true       # If toggled, use spatial softmax in the model
