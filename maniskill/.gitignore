@@ -5,3 +5,6 @@ wandb
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+logs
+logs/*
+logs/jobs/*
