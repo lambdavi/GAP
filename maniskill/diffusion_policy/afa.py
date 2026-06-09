@@ -361,62 +361,8 @@ class AttentionPoolLatent(nn.Module):
 
     def get_number_of_trainable_params(self):
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
-class AFADecoder(nn.Module):
-    """
-    Attentive Feature Aggregation Decoder.
-    Replaces standard convolutional decoders with Cross-Attention.
-    Uses K learned latent queries to search the visual feature map.
-    Outputs K spatial heatmaps (logits) designed perfectly for a Spatial Softmax.
-    """
-    def __init__(self, in_features, num_keypoints, qk_norm=True):
-        super().__init__()
-        self.num_keypoints = num_keypoints
-        self.in_features = in_features
 
-        # 1. Learned latent queries (one distinct query per keypoint)
-        self.latent = nn.Parameter(torch.zeros(1, num_keypoints, in_features))
-        trunc_normal_tf_(self.latent, std=in_features**-0.5)
 
-        # 2. Linear Projections for Queries and Keys
-        self.q = nn.Linear(in_features, in_features, bias=True)
-        self.k = nn.Linear(in_features, in_features, bias=True)
-
-        # 3. Normalization (stabilizes attention)
-        norm_layer = nn.LayerNorm
-        self.q_norm = norm_layer(in_features) if qk_norm else nn.Identity()
-        self.k_norm = norm_layer(in_features) if qk_norm else nn.Identity()
-
-        self.scale = in_features ** -0.5
-
-    def forward(self, features):
-        """
-        features: [B, C, H, W] dense visual features from VC-1/DINO
-        Returns:  [B, K, H, W] spatial heatmap logits
-        """
-        B, C, H, W = features.shape
-
-        # Flatten spatial dimensions to tokens: [B, H*W, C]
-        x = features.flatten(2).transpose(1, 2)
-
-        # Expand latent queries for the batch: [B, K, C]
-        q_latent = self.latent.expand(B, -1, -1)
-
-        # Project queries and keys
-        q = self.q(q_latent) # [B, K, C]
-        k = self.k(x)        # [B, H*W, C]
-
-        # Apply LayerNorm
-        q = self.q_norm(q)
-        k = self.k_norm(k)
-
-        # Compute cross-attention logits (BEFORE Softmax)
-        # Shape: [B, K, C] @ [B, C, H*W] -> [B, K, H*W]
-        attn_logits = (q @ k.transpose(-2, -1)) * self.scale
-
-        # Reshape the 1D sequence back to a 2D spatial grid: [B, K, H, W]
-        heatmap_logits = attn_logits.reshape(B, self.num_keypoints, H, W)
-
-        return heatmap_logits
 if __name__ == "__main__":
     # --- TEST CODE ---
     # 1. Setup layer

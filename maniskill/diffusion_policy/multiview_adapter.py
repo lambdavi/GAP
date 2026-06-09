@@ -219,7 +219,7 @@ if __name__ == "__main__":
         feature_dim=256,
         out_dim=128, # Target dim per camera
         use_spatial_softmax=True,
-        spatial_softmax_strategy="afa_object_v2",
+        spatial_softmax_strategy="vanilla",
         spatial_softmax_num_keypoints=16,
         target_map_size=(32, 32),
         use_transformer=False,

@@ -67,7 +67,7 @@ pk_virtual_anchor: false        # If toggled, use virtual anchor (relative posit
 fusion_mode: "late"             # Fusion strategy: 'early' (channel concat) or 'late' (separate encoders)
 separate_camera_weights: true   # If toggled, use separate weights for each camera in late fusion mode
 use_spatial_softmax: true       # If toggled, use spatial softmax in the model
-spatial_softmax_strategy: "vanilla" # Spatial softmax strategy: "vanilla" or "gaussian"
+spatial_softmax_strategy: "vanilla" # Spatial softmax strategy: "vanilla" or "afa"
 spatial_softmax_version: "v1"
 temperature: 1             # Temperature parameter for spatial softmax
 num_keypoints: 16              # Number of keypoints for spatial softmax

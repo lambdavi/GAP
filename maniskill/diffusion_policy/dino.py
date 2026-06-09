@@ -37,32 +37,7 @@ class DinoBackbone(nn.Module):
         #self.patch_size = getattr(self.backbone.config, "patch_size", 14)
         self.num_registers = getattr(self.backbone.config, "num_register_tokens", 0)
 
-    """def forward(self, x):
-        # 1. Pre-adapter execution
-        x = self.adapter_conv(x) if self.adapter_conv is not None else x
-        
-        H, W = x.shape[2], x.shape[3]
-        h_mult = (H // self.patch_size) * self.patch_size
-        w_mult = (W // self.patch_size) * self.patch_size
-        
-        if H != h_mult or W != w_mult:
-            x = F.interpolate(x, size=(h_mult, w_mult), mode='bilinear', align_corners=False)
-            
-        if self.normalize_input:
-            mean = torch.tensor([0.485, 0.456, 0.406], device=x.device).view(1, 3, 1, 1)
-            std = torch.tensor([0.229, 0.224, 0.225], device=x.device).view(1, 3, 1, 1)
-            x = (x - mean) / std
-            
-        # 2. Backbone execution
-        outputs = self.backbone(pixel_values=x)
-        tokens = outputs.last_hidden_state
-        start_idx = 1 + self.num_registers
-        tokens = tokens[:, start_idx:, :]
-        
-        # Reshape the 1D sequence grid back into dense feature map
-        B, N, C = tokens.shape
-        side = int(N ** 0.5)
-        return tokens.reshape(B, side, side, C).permute(0, 3, 1, 2)"""
+
     def forward(self, x):
         # 1. Pre-adapter execution
         x = self.adapter_conv(x) if self.adapter_conv is not None else x

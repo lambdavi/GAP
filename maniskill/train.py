@@ -184,7 +184,7 @@ class Args:
     temperature: float = 1.0
     """the temperature parameter for spatial softmax"""
     spatial_softmax_strategy: str = "vanilla"
-    """the spatial softmax strategy to use. Can be "vanilla" or "gaussian"."""
+    """the spatial softmax strategy to use: \"vanilla\" or \"afa\"."""
     num_keypoints: int = 32
     """number of keypoints for spatial softmax"""
     mask_loss_weight: float = 1.0
@@ -1374,49 +1374,13 @@ class Agent(nn.Module):
             depth = depth.view(B, self.obs_horizon, args.num_cameras, 1, 128, 128)
             modalities.append(depth)
         if self.include_segmentation:
-            # Segmentation as extra visual channels: optional normalize to [0, 1].
-            # For spatial_softmax_strategy="segmentation", keep integer class ids for the adapter path.
             seg = obs_seq["segmentation"].float()  # (B, obs_horizon, 1*k, H, W)
-            if (
-                args.vision_model != "perfect_keypoint"
-                and args.spatial_softmax_strategy != "segmentation"
-            ):
+            if args.vision_model != "perfect_keypoint":
                 seg = seg / obs_seq["segmentation"][0].max()
             if not args.use_mask_loss:
                 seg = seg.view(B, self.obs_horizon, args.num_cameras, 1, 128, 128)
                 modalities.append(seg)
         grouped_imgs = torch.cat(modalities, dim=3)  # (B, obs_horizon, k, C, H, W)
-        H_img, W_img = grouped_imgs.shape[-2], grouped_imgs.shape[-1]
-
-        seg_seq = None
-        if args.spatial_softmax_strategy == "segmentation":
-            if "segmentation" not in obs_seq:
-                raise RuntimeError(
-                    "spatial_softmax_strategy='segmentation' requires 'segmentation' in obs_seq."
-                )
-            seg_ad = obs_seq["segmentation"].float()
-            if seg_ad.dim() != 5:
-                raise ValueError(
-                    f"Expected segmentation (B, T, C, H, W); got {tuple(seg_ad.shape)}"
-                )
-            _, _, c_flat, hs, ws = seg_ad.shape
-            if c_flat % num_cams != 0:
-                raise ValueError(
-                    f"segmentation channels {c_flat} not divisible by num_cameras={num_cams}"
-                )
-            n_ch = c_flat // num_cams
-            seg_bt = seg_ad.view(B, args.obs_horizon, num_cams, n_ch, hs, ws)
-            if n_ch > 1:
-                seg_maps = torch.argmax(seg_bt, dim=3, keepdim=True).float()
-            else:
-                seg_maps = seg_bt
-            flat = seg_maps.reshape(B * args.obs_horizon * num_cams, 1, hs, ws)
-            if (hs, ws) != (H_img, W_img):
-                flat = F.interpolate(flat, size=(H_img, W_img), mode="nearest")
-            seg_maps = flat.view(
-                B, args.obs_horizon, num_cams, 1, H_img, W_img
-            )
-            seg_seq = seg_maps.flatten(2, 3).flatten(0, 1)
 
         img_seq = grouped_imgs.flatten(2, 3)
         #img_seq = torch.cat(img_seq, dim=2)  # (B, obs_horizon, C, H, W), C=4*k
@@ -1432,7 +1396,6 @@ class Agent(nn.Module):
             if "kp" in args.mask_loss or "group" in args.mask_loss or "temp" in args.mask_loss:
                 visual_feature, keypoints, heatmaps = self.visual_encoder(
                     img_seq,
-                    segmentation=seg_seq,
                     eval_mode=eval_mode,
                     return_features=False,
                     return_heatmaps=True,
@@ -1440,14 +1403,11 @@ class Agent(nn.Module):
             else:
                 visual_feature, feature_map = self.visual_encoder(
                     img_seq,
-                    segmentation=seg_seq,
                     eval_mode=eval_mode,
                     return_features=True,
                 )
         else:
-            visual_feature = self.visual_encoder(
-                img_seq, segmentation=seg_seq, eval_mode=eval_mode
-            )
+            visual_feature = self.visual_encoder(img_seq, eval_mode=eval_mode)
         visual_feature = visual_feature.reshape(
             batch_size, self.obs_horizon, visual_feature.shape[1]
         )  # (B, obs_horizon, D)
@@ -2355,14 +2315,7 @@ if __name__ == "__main__":
 
                     # Ensure it's on CPU for numpy math
                     attn = attn.detach().cpu()
-                    if args.spatial_softmax_strategy in (
-                        "afa",
-                        "afa_object",
-                        "afa_db_object",
-                        "afa_topological",
-                        "afa_spatial",
-                        "afa_db_spatial",
-                    ):
+                    if args.spatial_softmax_strategy == "afa":
                         hm = attn.float().mean(dim=0).numpy()
                         hm = (hm - hm.min()) / (hm.max() - hm.min() + 1e-8)
                         hm = cv2.resize(hm, (W, H))
