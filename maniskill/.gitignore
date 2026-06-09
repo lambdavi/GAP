@@ -1,6 +1,7 @@
 diffusion_policy/r3m_backbone
 __pycache__
 outputs
-wandb# pixi environments
+wandb
+# pixi environments
 .pixi/*
 !.pixi/config.toml
