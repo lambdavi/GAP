@@ -1,0 +1,170 @@
+<div align="center">
+
+<table>
+  <tr>
+    <td><img src="media/gap_icon.jpg" width="100" alt="GAP logo"></td>
+    <td>
+      <h1 style="border: none; margin: 0;">GAP: Geometric Anchor Pre-training<br>for Data-Efficient Visuomotor Learning of Manipulation Tasks</h1>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <a href="#"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
+  <a href="#"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=flat-square&labelColor=444444" alt="Project Page"></a>
+</p>
+
+**[Davide Buoso](https://scholar.google.com/)**
+
+</div>
+
+GAP improves data-efficient visuomotor policy learning in robotic manipulation by pre-training a lightweight spatial adapter on a simulated proxy task — without any action labels.
+
+🎯 **Object-centric geometry:** regularizes spatial keypoints to track objects using free segmentation masks from simulation  
+🔒 **Frozen VFMs:** keeps Vision Foundation Model weights fixed and shifts adaptation to a small spatial pooling module  
+📉 **Beats bottleneck collapse:** prevents the adapter from overfitting to task-irrelevant visual shortcuts in low-data regimes  
+🚀 **Strong few-shot transfer:** with only 15–50 demonstrations, GAP-regularized adapters consistently outperform end-to-end fine-tuning and high-capacity attention poolers (e.g., AFA) on RoboMimic and ManiSkill benchmarks when paired with a Diffusion Policy  
+
+## 🔥 News
+
+- **[2026/06/10]** Code release for ManiSkill experiments.
+- **[Coming soon]** RoboMimic benchmark code and pre-trained checkpoints.
+- **[Coming soon]** Paper and project page.
+
+## 💡 Why GAP Works
+
+In low-data regimes, utilizing frozen Vision Foundation Models (VFMs) shifts the adaptation burden onto a small spatial pooling module. With limited demonstrations, this adapter often suffers from **bottleneck collapse** — it overfits to task-irrelevant visual shortcuts (such as background textures) rather than learning robust, object-centric geometry.
+
+GAP adds a lightweight, **action-free pre-training stage** for the spatial adapter using a simulated proxy task. By leveraging free object segmentation masks, GAP regularizes the adapter to produce spatial keypoints that:
+
+1. **Accurately track objects** across views and timesteps
+2. **Spread across object surfaces** rather than collapsing onto spurious features
+3. **Remain stable** without requiring any expert action labels
+
+When transferred to downstream manipulation tasks, the GAP-regularized adapter serves as a highly reliable coordinate interface for a Diffusion Policy.
+
+## ⚙️ Environment Setup
+
+GAP experiments can be set up with **Conda**. The reference configuration uses **PyTorch 2.7.1** and **ManiSkill 3.0.1**.
+
+```bash
+cd maniskill
+conda env create -n gap -f environment.yml
+conda activate gap
+```
+
+**Optional:** install additional backbone dependencies if needed:
+
+```bash
+pip install -e deps/Maniskill   # custom ManiSkill fork (if applicable)
+pip install -e deps/r3m         # R3M backbone
+pip install -e deps/vc1         # VC-1 backbone
+```
+
+Supported vision backbones include **DINOv2**, **DINOv3**, **VC-1**, **R3M**, and **LeRobot ResNet** variants. DINO weights are downloaded automatically via Hugging Face on first use.
+
+## 📦 Data
+
+Demonstrations should be stored in the **ManiSkill h5py format** with RGB (and optionally depth/segmentation) observations. Update `demo_path` in the config files to point to your dataset.
+
+Example layout:
+
+```
+demos/
+└── StackCube-v1/
+    └── motionplanning/
+        └── trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+```
+
+Segmentation masks are used during GAP pre-training but are **not required** for downstream policy training.
+
+## 🧭 GAP Pre-training
+
+GAP pre-trains only the spatial adapter on a proxy manipulation environment using segmentation-supervised keypoint losses. No action labels are needed.
+
+```bash
+cd maniskill
+python pretrain.py --config configs/conf_pretrain.yaml
+```
+
+Key settings in `configs/conf_pretrain.yaml`:
+
+| Argument | Description |
+|----------|-------------|
+| `env_id` | Proxy environment (e.g., `StackPyramid-v1`) |
+| `vision_model` | Frozen VFM backbone (`dino_v3`, `vc1`, `r3m`, etc.) |
+| `freeze_backbone` | Keep VFM weights frozen (default: `true`) |
+| `kp_object_ids` | Segmentation IDs for objects to anchor keypoints |
+| `kp_per_object` | Number of keypoints allocated per object |
+| `gap_camera_object_ids` | Per-camera object ID mapping for multi-view setups |
+| `pretrain_loss` | GAP loss variant (default: `gap_loss`) |
+
+Checkpoints are saved under `maniskill/runs/`. Use the best adapter checkpoint for downstream training via `--pretrained_vision_encoder_path`.
+
+## 🚀 Downstream Policy Training
+
+After GAP pre-training, train a Diffusion Policy on your target task with the frozen backbone and GAP-regularized adapter:
+
+```bash
+cd maniskill
+python train.py \
+  --config configs/conf_train.yaml \
+  --env_id StackCube-v1 \
+  --demo_path /path/to/demos/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5 \
+  --num_demos 15 \
+  --vision_model dino_v3 \
+  --pretrained_encoder \
+  --freeze_backbone \
+  --freeze_adapters \
+  --pretrained_vision_encoder_path runs/<pretrain_run>/checkpoints/best_eval_success_once.pt
+```
+
+Key settings in `configs/conf_train.yaml`:
+
+| Argument | Description |
+|----------|-------------|
+| `num_demos` | Number of expert demonstrations (15–50 for few-shot) |
+| `spatial_softmax_strategy` | Pooling strategy: `vanilla` or `afa` |
+| `spatial_softmax_version` | Adapter version (`v1` or `v2`) |
+| `num_keypoints` | Number of spatial keypoints |
+| `fusion_mode` | Multi-camera fusion: `early` or `late` |
+| `freeze_adapters` | Freeze GAP adapter, train only the policy head |
+
+Evaluation runs automatically during training. Results are logged to TensorBoard and optionally Weights & Biases.
+
+## 🏗️ Repository Structure
+
+```
+gap_release/
+├── maniskill/              # ManiSkill benchmark (pre-training + policy training)
+│   ├── pretrain.py         # GAP pre-training
+│   ├── train.py            # Diffusion Policy training
+│   ├── configs/            # Experiment configs
+│   └── diffusion_policy/   # Model components (adapter, spatial softmax, AFA, etc.)
+├── robomimic/              # RoboMimic benchmark (coming soon)
+└── media/                  # Assets
+```
+
+## Citation
+
+If you find this work useful in your research, please cite:
+
+```bibtex
+@article{buoso2026gap,
+  title   = {{GAP}: Geometric Anchor Pre-training for Data-Efficient Visuomotor Learning of Manipulation Tasks},
+  author  = {Davide Buoso},
+  journal = {arXiv preprint},
+  year    = {2026}
+}
+```
+
+## Acknowledgements
+
+We gratefully acknowledge the following open-source projects:
+
+- [ManiSkill](https://github.com/haosulab/ManiSkill)
+- [Diffusion Policy](https://github.com/real-stanford/diffusion_policy)
+- [DINOv2 / DINOv3](https://github.com/facebookresearch/dinov3)
+- [VC-1](https://github.com/facebookresearch/eai-vc)
+- [R3M](https://github.com/facebookresearch/r3m)
+- [RoboMimic](https://github.com/ARISE-Initiative/robomimic)

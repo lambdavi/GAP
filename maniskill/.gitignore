@@ -1,10 +1,14 @@
 diffusion_policy/r3m_backbone
+diffusion_policy/vc1_models
 __pycache__
 outputs
 wandb
+wandb/*
+runs
 # pixi environments
 .pixi/*
 !.pixi/config.toml
 logs
 logs/*
 logs/jobs/*
+*.sh
