@@ -968,18 +968,7 @@ class Agent(nn.Module):
                 for layer in frozen_layers_sample:
                     print(f"  - {layer}")
         
-        """if args.freeze_backbone:
-            def freeze(bb):
-                if hasattr(bb, "cnn"):
-                    for i in [0, 1, 4]:
-                        for param in bb.cnn[i].parameters():
-                            param.requires_grad = False
-            if hasattr(self.visual_encoder, "backbone"):
-                freeze(self.visual_encoder.backbone)
-            elif hasattr(self.visual_encoder, "backbones"):
-                for backbone in self.visual_encoder.backbones:
-                    freeze(backbone)
-        """
+
         cond_visual_dim = visual_feature_dim if args.fusion_mode == "early" else visual_feature_dim * args.num_cameras
         
         # DEBUG
