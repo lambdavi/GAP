@@ -10,11 +10,11 @@
 </table>
 
 <p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
-  <a href="#"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=flat-square&labelColor=444444" alt="Project Page"></a>
+  <a href="https://arxiv.org/abs/2605.15836"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
+  <a href="https://lambdavi.github.io/gap"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=flat-square&labelColor=444444" alt="Project Page"></a>
 </p>
 
-**[Davide Buoso](https://scholar.google.com/)**
+**[Davide Buoso](https://lambdavi.github.io)**, Andrea Protopapa, Stefano Di Carlo, Francesca Pistilli, Giuseppe Averta
 
 </div>
 
@@ -28,8 +28,8 @@ GAP improves data-efficient visuomotor policy learning in robotic manipulation b
 ## 🔥 News
 
 - **[2026/06/10]** Code release for ManiSkill experiments.
+- **[2026/05/15]** Paper released on [arXiv](https://arxiv.org/abs/2605.15836). See the [project page](https://lambdavi.github.io/gap) for results and videos.
 - **[Coming soon]** RoboMimic benchmark code and pre-trained checkpoints.
-- **[Coming soon]** Paper and project page.
 
 ## 💡 Why GAP Works
 
@@ -152,9 +152,10 @@ If you find this work useful in your research, please cite:
 ```bibtex
 @article{buoso2026gap,
   title   = {{GAP}: Geometric Anchor Pre-training for Data-Efficient Visuomotor Learning of Manipulation Tasks},
-  author  = {Davide Buoso},
-  journal = {arXiv preprint},
-  year    = {2026}
+  author  = {Buoso, Davide and Protopapa, Andrea and Di Carlo, Stefano and Pistilli, Francesca and Averta, Giuseppe},
+  journal = {arXiv preprint arXiv:2605.15836},
+  year    = {2026},
+  url     = {https://arxiv.org/abs/2605.15836}
 }
 ```
 
