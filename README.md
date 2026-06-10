@@ -80,24 +80,7 @@ Segmentation masks are used during GAP pre-training but are **not required** for
 
 GAP pre-trains only the spatial adapter on a proxy manipulation environment using segmentation-supervised keypoint losses. No action labels are needed.
 
-```bash
-cd maniskill
-python pretrain.py --config configs/conf_pretrain.yaml
-```
-
-Key settings in `configs/conf_pretrain.yaml`:
-
-| Argument | Description |
-|----------|-------------|
-| `env_id` | Proxy environment (e.g., `StackPyramid-v1`) |
-| `vision_model` | Frozen VFM backbone (`dino_v3`, `vc1`, `r3m`, etc.) |
-| `freeze_backbone` | Keep VFM weights frozen (default: `true`) |
-| `kp_object_ids` | Segmentation IDs for objects to anchor keypoints |
-| `kp_per_object` | Number of keypoints allocated per object |
-| `gap_camera_object_ids` | Per-camera object ID mapping for multi-view setups |
-| `pretrain_loss` | GAP loss variant (default: `gap_loss`) |
-
-Checkpoints are saved under `maniskill/runs/`. Use the best adapter checkpoint for downstream training via `--pretrained_vision_encoder_path`.
+TODO
 
 ## 🚀 Downstream Policy Training
 
@@ -135,7 +118,6 @@ Evaluation runs automatically during training. Results are logged to TensorBoard
 ```
 GAP/
 ├── maniskill/              # ManiSkill benchmark (pre-training + policy training)
-│   ├── pretrain.py         # GAP pre-training
 │   ├── train.py            # Diffusion Policy training
 │   ├── configs/            # Experiment configs
 │   └── diffusion_policy/   # Model components (adapter, spatial softmax, AFA, etc.)
