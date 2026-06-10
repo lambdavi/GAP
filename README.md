@@ -1,13 +1,11 @@
 <div align="center">
 
-<table>
-  <tr>
-    <td><img src="media/gap_icon.jpg" width="100" alt="GAP logo"></td>
-    <td>
-      <h1 style="border: none; margin: 0;">GAP: Geometric Anchor Pre-training<br>for Data-Efficient Visuomotor Learning of Manipulation Tasks</h1>
-    </td>
-  </tr>
-</table>
+<p style="display: flex; align-items: center; justify-content: center; gap: 1.25rem; flex-wrap: wrap; margin: 0;">
+  <img src="media/gap_icon.jpg" width="100" alt="GAP logo">
+  <span style="text-align: left;">
+    <h1 style="border: none; margin: 0;">GAP: Geometric Anchor Pre-training<br>for Data-Efficient Visuomotor Learning of Manipulation Tasks</h1>
+  </span>
+</p>
 
 <p align="center">
   <a href="https://arxiv.org/abs/2605.15836"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
@@ -135,7 +133,7 @@ Evaluation runs automatically during training. Results are logged to TensorBoard
 ## 🏗️ Repository Structure
 
 ```
-gap_release/
+GAP/
 ├── maniskill/              # ManiSkill benchmark (pre-training + policy training)
 │   ├── pretrain.py         # GAP pre-training
 │   ├── train.py            # Diffusion Policy training
