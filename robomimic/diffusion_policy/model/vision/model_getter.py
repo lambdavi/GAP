@@ -29,6 +29,79 @@ def get_r3m(name, **kwargs):
     return resnet_model
 
 
+def get_medium_resnet(name, **kwargs):
+    """
+    ResNet backbones for original GAP pretraining (LeRobot / medium ResNet variants).
+
+    name examples:
+      - lerobot_resnet18
+      - medium_resnet18
+      - medium_a_resnet18
+    """
+    from diffusion_policy.model.vision.backbones.lerobot_cnn import LeRobotResNet
+    from diffusion_policy.model.vision.backbones.optimized_resnets import (
+        MediumFastResNet,
+        MediumFastResNetAdv,
+    )
+
+    in_channels = kwargs.pop("input_channels", 3)
+    out_dim = kwargs.pop("output_dim", 256)
+
+    if name.startswith("lerobot_resnet"):
+        backbone_name = name.replace("lerobot_", "")
+        return LeRobotResNet(
+            in_channels=in_channels,
+            out_dim=out_dim,
+            backbone=backbone_name,
+            **kwargs,
+        )
+
+    if name.startswith("medium_resnet"):
+        backbone_name = name.replace("medium_", "")
+        return MediumFastResNet(
+            in_channels=in_channels,
+            out_dim=out_dim,
+            backbone_name=backbone_name,
+            **kwargs,
+        )
+    if name.startswith("medium_a_resnet"):
+        backbone_name = name.replace("medium_a_", "")
+        return MediumFastResNetAdv(
+            in_channels=in_channels,
+            out_dim=out_dim,
+            backbone_name=backbone_name,
+            **kwargs,
+        )
+
+    raise ValueError(f"Unknown custom resnet: {name}")
+
+
+def get_dino_policy(name, **kwargs):
+    """
+    DINO backbone + spatial softmax for original GAP pretraining.
+
+    name examples:
+      - dino_v2
+      - dino_v3
+    """
+    from diffusion_policy.model.vision.backbones.dino_policy import DinoPolicyNetv3
+
+    in_channels = kwargs.pop("input_channels", 3)
+    out_dim = kwargs.pop("output_dim", 256)
+
+    if "model_version" not in kwargs:
+        kwargs["model_version"] = "v3" if "v3" in name else "v2"
+
+    kwargs.pop("pretrain_model", None)
+    kwargs.pop("pretrained", None)
+
+    return DinoPolicyNetv3(
+        in_channels=in_channels,
+        out_dim=out_dim,
+        **kwargs,
+    )
+
+
 def get_dino_branch_model(name, **kwargs):
     """
     Shared DINO backbone + per-camera post adapters for multi-camera fusion.

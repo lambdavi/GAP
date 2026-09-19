@@ -19,6 +19,7 @@ import wandb
 import tqdm
 import numpy as np
 import shutil
+from diffusion_policy.common.hydra_compat import register_eval_resolver
 from diffusion_policy.workspace.base_workspace import BaseWorkspace
 from diffusion_policy.policy.mask_image_pretraining_policy import MaskImagePretrainingPolicy
 from diffusion_policy.dataset.base_dataset import BaseImageDataset
@@ -27,7 +28,7 @@ from diffusion_policy.common.json_logger import JsonLogger
 from diffusion_policy.common.pytorch_util import dict_apply, optimizer_to
 from diffusion_policy.model.common.lr_scheduler import get_scheduler
 
-OmegaConf.register_new_resolver("eval", eval, replace=True)
+register_eval_resolver()
 
 class TrainMaskImagePretrainingWorkspace(BaseWorkspace):
     include_keys = ['global_step', 'epoch']

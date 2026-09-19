@@ -2,7 +2,6 @@ from typing import Dict, Tuple, List
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import torchvision.transforms.functional as TF
 from diffusion_policy.model.common.normalizer import LinearNormalizer
 from diffusion_policy.policy.base_image_policy import BaseImagePolicy
 from diffusion_policy.model.vision.multi_image_obs_encoder import MultiImageObsEncoder
@@ -354,10 +353,10 @@ class SimpleBlobLossFixed(nn.Module):
         # Rigidity = 2.0 (SAME - temporal consistency)
         
         return (
-            total_center_loss * 0.3,    # Weak centroid guide 0.3
-            total_spread_loss * 0.5,     # Loose size matching 0.5
-            total_diversity_loss * 2,  # Strong anti-collapse 2
-            total_rigid_loss*2       # Strong temporal consistency 2
+            total_center_loss * 0.3,    # Weak centroid guide
+            total_spread_loss * 0.5,     # Loose size matching
+            total_diversity_loss * 2.0,  # Strong anti-collapse
+            total_rigid_loss * 2.0       # Strong temporal consistency
         )
 
 class SpatioTemporalRigidityLoss(nn.Module):
@@ -790,11 +789,7 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
         elif loss_type == "simple_blob":
             self.loss_fn = SimpleBlobLoss(
                 num_cameras=num_cameras,
-                horizon=horizon,
-                use_center_loss=kwargs.get('use_center_loss', True),
-                use_spread_loss=kwargs.get('use_spread_loss', True),
-                use_diversity_loss=kwargs.get('use_diversity_loss', True),
-                use_rigid_loss=kwargs.get('use_rigid_loss', True)
+                horizon=horizon
             )
         elif loss_type == "improved_blob":
             self.loss_fn = ImprovedBlobLoss(
@@ -901,11 +896,6 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
 
         # 1. Flatten Images
         imgs_flat_list = []
-        
-        # --- AUGMENTATION SETUP ---
-        spatial_aug_params = [] 
-        # ==========================
-
         for img in imgs:
             # img is (B, T, C, H, W)
             # Flatten to (B*T, C, H, W)
@@ -913,99 +903,42 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
                 img_flat = img.flatten(0, 1)
             else:
                 img_flat = img # Assume already flat (B, C, H, W)
-
-            # === IMAGE AUGMENTATION (LESS HEAVY) ===
-            aug_param = None
-            if self.training:
-                # Denorm [-1,1] -> [0,1]
-                img_flat = (img_flat + 1.0) / 2.0
-                
-                # 1. Light Color Jitter (Prob 0.5)
-                if torch.rand(1) < 0.5:
-                     # Contrast: [0.8, 1.2]
-                     img_flat = TF.adjust_contrast(img_flat, 1.0 + (torch.rand(1).item()-0.5)*0.4)
-                     
-                     # Brightness: [0.8, 1.2]
-                     img_flat = TF.adjust_brightness(img_flat, 1.0 + (torch.rand(1).item()-0.5)*0.4)
-                     
-                     # Saturation: [0.5, 1.5]
-                     sat_factor = 1.0 + (torch.rand(1).item()-0.5)*1.0
-                     img_flat = TF.adjust_saturation(img_flat, max(0.0, sat_factor))
-                     
-                     # Hue: [-0.05, 0.05]
-                     img_flat = TF.adjust_hue(img_flat, (torch.rand(1).item()-0.5)*0.1)
-
-                # 2. Random Grayscale (Prob 0.1)
-                if torch.rand(1) < 0.1:
-                    img_flat = TF.rgb_to_grayscale(img_flat, num_output_channels=3)
-
-                # 3. Light Blur (Prob 0.1)
-                if torch.rand(1) < 0.1:
-                     # Gaussian Blur with small sigma
-                     sigma = torch.rand(1).item() * 1.0 + 0.1
-                     k_size = int(sigma * 6) + 1
-                     if k_size % 2 == 0: k_size += 1
-                     img_flat = TF.gaussian_blur(img_flat, kernel_size=k_size, sigma=sigma)
-
-                # 4. Light Gaussian Noise (Prob 0.1)
-                if torch.rand(1) < 0.1:
-                    noise = torch.randn_like(img_flat) * 0.05 # Up to 5% noise
-                    img_flat = img_flat + noise
-                
-                # Clamp to valid range [0, 1] before re-norm
-                img_flat = torch.clamp(img_flat, 0, 1)
-
-                # Renorm [0,1] -> [-1,1]
-                img_flat = img_flat * 2.0 - 1.0
-
-                # 5. Mild Random Crop (5% padding)
-                N, C, H, W = img_flat.shape
-                pad = max(int(H * 0.05), 4) 
-                padded_img = F.pad(img_flat, (pad, pad, pad, pad), mode='replicate')
-                
-                # Consistent crop for batch
-                i = torch.randint(0, 2*pad + 1, (1,)).item()
-                j = torch.randint(0, 2*pad + 1, (1,)).item()
-                
-                img_flat = padded_img[..., i:i+H, j:j+W]
-                
-                # 6. Random Horizontal/Vertical Flip (Prob 0.2)
-                h_flip = torch.rand(1).item() < 0.2
-                v_flip = torch.rand(1).item() < 0.2
-                
-                if h_flip:
-                    img_flat = TF.hflip(img_flat)
-                if v_flip:
-                    img_flat = TF.vflip(img_flat)
-                
-                aug_param = {'i': i, 'j': j, 'pad': pad, 'h': H, 'w': W, 'h_flip': h_flip, 'v_flip': v_flip}
-            
-            spatial_aug_params.append(aug_param)
-            # ==========================
-
             imgs_flat_list.append(img_flat)
             
-        stacked = torch.cat(imgs_flat_list, dim=1)  # (B*T, N*C, H, W)
+        img_batch_channel_concat_flat = torch.cat(imgs_flat_list, dim=0) # (B*T*N, C, H, W)
+        
+        # Compute keypoints per camera
+        keypoints_list = []
+        # rgb_keys is available from self.obs_encoder.rgb_keys (accessed earlier to get imgs)
+        if not hasattr(self, '_cached_rgb_keys'):
+             self._cached_rgb_keys = self.obs_encoder.rgb_keys
+        
+        for i, key in enumerate(self._cached_rgb_keys):
+             img_flat = imgs_flat_list[i]
+             
+             # Resolve model
+             if 'rgb' in self.obs_encoder.key_model_map:
+                 model = self.obs_encoder.key_model_map['rgb']
+             else:
+                 model = self.obs_encoder.key_model_map[key]
+            
+             try:
+                 ret = model(img_flat, return_heatmaps=True)
+                 if len(ret) >= 2:
+                     kps = ret[1] # (BT, K*2) or (BT, K, 2)
+                     
+                     if kps.dim() == 2:
+                         K = kps.shape[1] // 2
+                         kps = kps.view(kps.shape[0], K, 2)
+                     
+                     keypoints_list.append(kps)
+                 else:
+                     raise RuntimeError(f"Model for {key} returned {len(ret)} items, expected >=2")
+             except TypeError:
+                 raise RuntimeError(f"The RGB model for {key} does not support 'return_heatmaps=True'.")
 
-        try:
-            ret = self.obs_encoder.rgb_model(stacked, return_heatmaps=True)
-        except TypeError:
-            raise RuntimeError("rgb_model does not support 'return_heatmaps=True'.")
-
-        if len(ret) < 2:
-            raise RuntimeError(f"rgb_model returned {len(ret)} items, expected >=2")
-
-        kps_all = ret[1]
-        if kps_all.dim() == 2:
-            kps_all = kps_all.view(kps_all.shape[0], -1, 2)
-
-        n_cam = len(rgb_keys)
-        total_k = kps_all.shape[1]
-        if n_cam <= 0 or (total_k % n_cam) != 0:
-            raise RuntimeError(f"Cannot split {total_k} keypoints across {n_cam} cameras")
-        k_per_cam = total_k // n_cam
-        kps_split = kps_all.view(kps_all.shape[0], n_cam, k_per_cam, 2)
-        keypoints = kps_split
+        # Stack: (N, BT, K, 2) -> (BT, N, K, 2)
+        keypoints = torch.stack(keypoints_list, dim=0).transpose(0, 1).contiguous()
 
 
         # 2. Extract Masks
@@ -1013,34 +946,11 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
         if len(self.seg_keys) > 0:
              # Stack segmentation masks found in batch
              seg_map_list = []
-             for idx, k in enumerate(self.seg_keys):
+             for k in self.seg_keys:
                  seg = batch['obs'][k] 
                  # (B, T, 1, H, W)
                  if seg.shape[2] == 1:
                     seg = seg.squeeze(2) # (B, T, H, W)
-
-                 # === MASK AUGMENTATION (MUST MATCH IMAGE) ===
-                 if self.training and idx < len(spatial_aug_params):
-                     params = spatial_aug_params[idx]
-                     if params is not None:
-                         B, T, H, W = seg.shape
-                         seg_flat = seg.view(B*T, 1, H, W)
-                         
-                         # Apply same spatial transform
-                         # use value=0 (background) for padding
-                         seg_padded = F.pad(seg_flat, (params['pad'],)*4, mode='constant', value=0)
-                         i, j = params['i'], params['j']
-                         seg_flat = seg_padded[..., i:i+params['h'], j:j+params['w']]
-                         
-                         # Apply Flips
-                         if params['h_flip']:
-                             seg_flat = TF.hflip(seg_flat)
-                         if params['v_flip']:
-                             seg_flat = TF.vflip(seg_flat)
-                         
-                         seg = seg_flat.view(B, T, H, W)
-                 # ===============================================
-
                  seg_map_list.append(seg)
              mask = torch.stack(seg_map_list, dim=2) # (B, T, N_cams, H, W)
         elif 'warmup_segmentation' in batch['obs']:
@@ -1050,7 +960,7 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
         
         if mask is None:
              # Can't compute loss without masks
-             return torch.tensor(0.0, device=stacked.device, requires_grad=True)
+             return torch.tensor(0.0, device=img_batch_channel_concat_flat.device, requires_grad=True)
         
         # 2. Flatten Mask
         # mask is (B, T, N_cams, H, W)
@@ -1083,49 +993,6 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
         else:
             loss = loss_components
             
-        # DEBUG: Verify Augmentations
-        # Saves an image+mask overlay every ~500 steps to ./debug_aug/
-        if self.training and torch.rand(1) < 0.002:
-             try:
-                 import os
-                 import torchvision
-                 debug_dir = "debug_aug_3"
-                 os.makedirs(debug_dir, exist_ok=True)
-                 
-                 # Take 1st batch, 1st camera
-                 # img: (C, H, W), mask: (H, W)
-                 vis_img = imgs_flat_list[0][0].detach().cpu() 
-                 vis_mask = mask_flat[0, 0].detach().cpu() 
-                 
-                 # Denormalize Image: [-1, 1] -> [0, 1]
-                 vis_img = (vis_img + 1) / 2.0
-                 vis_img = torch.clamp(vis_img, 0, 1)
-
-                 # Create Mask Overlay (Red)
-                 vis_mask_exp = vis_mask.unsqueeze(0).repeat(3, 1, 1)
-                 overlay = vis_img.clone()
-                 
-                 # FIX: Only visualize IDs that are being trained on
-                 relevant_mask = torch.zeros_like(vis_mask, dtype=torch.bool)
-                 if self.id_to_kp_group:
-                     for target_id in self.id_to_kp_group.keys():
-                         # Check if pixel equals target ID (with small epsilon for float safety)
-                         relevant_mask = relevant_mask | (torch.abs(vis_mask - target_id) < 0.1)
-                 else:
-                     # Fallback if no groups defined (show everything distinct from 0)
-                     relevant_mask = (vis_mask > 0.5)
-
-                 # Set Red channel to 1 where RELEVANT mask is active
-                 overlay[0, relevant_mask] = 1.0 
-                 overlay[1, relevant_mask] = 0.0
-                 overlay[2, relevant_mask] = 0.0
-                 
-                 # Save side-by-side: [Image, Image+Mask]
-                 fname = os.path.join(debug_dir, f"aug_{torch.randint(0, 99999, (1,)).item()}.png")
-                 torchvision.utils.save_image([vis_img, overlay], fname)
-                 print(f"Saved debug augmentation viz to {fname}")
-             except Exception as e:
-                 print(f"Debug viz failed: {e}")
 
         return loss
 
@@ -1140,36 +1007,40 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
              nobs = self.normalizer.normalize(batch['obs'])
              rgb_keys = self.obs_encoder.rgb_keys
              if not rgb_keys: return {}
-
-             imgs = []
+             
+             keypoints_list = []
+             
              for key in rgb_keys:
                  img_seq = nobs[key]
-                 imgs.append(img_seq.flatten(0, 1) if img_seq.dim() == 5 else img_seq)
+                 if img_seq.dim() == 5:
+                     img = img_seq.flatten(0, 1)
+                 else:
+                     img = img_seq
+                     
+                 # Resolve model
+                 if 'rgb' in self.obs_encoder.key_model_map:
+                     rgb_model = self.obs_encoder.key_model_map['rgb']
+                 else:
+                     if key not in self.obs_encoder.key_model_map:
+                         continue
+                     rgb_model = self.obs_encoder.key_model_map[key]
+                 
+                 # Run backbone
+                 ret = rgb_model(img, return_heatmaps=True)
+                 if len(ret) >= 2:
+                     kps = ret[1]
+                     if kps.dim() == 2:
+                         K = kps.shape[1] // 2
+                         kps = kps.view(kps.shape[0], K, 2)
+                     keypoints_list.append(kps)
+                 else:
+                     return {}
 
-             if not imgs:
+             if not keypoints_list:
                  return {}
 
-             stacked = torch.cat(imgs, dim=1)
-             try:
-                 ret = self.obs_encoder.rgb_model(stacked, return_heatmaps=True)
-             except TypeError:
-                 return {}
-
-             if len(ret) < 2:
-                 return {}
-
-             kps_all = ret[1]
-             if kps_all.dim() == 2:
-                 kps_all = kps_all.view(kps_all.shape[0], -1, 2)
-             if kps_all.dim() != 3 or kps_all.shape[-1] != 2:
-                 return {}
-
-             n_cam = len(rgb_keys)
-             total_k = kps_all.shape[1]
-             if n_cam <= 0 or (total_k % n_cam) != 0:
-                 return {}
-             k_per_cam = total_k // n_cam
-             keypoints_reshaped = kps_all.view(kps_all.shape[0], n_cam, k_per_cam, 2)
+             # Stack
+             keypoints_reshaped = torch.stack(keypoints_list, dim=0).transpose(0, 1) # (BT, N, K, 2)
              
              # 2. Plotting (Visualize Sample 0, Last Timestep)
              # Assume batch layout is (B, T, ...)
@@ -1201,7 +1072,6 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
 
                  kps = keypoints_reshaped[target_idx, i].detach().cpu().numpy() # (K, 2)
                  H, W = raw_img.shape[:2]
-                 K = kps.shape[0]
                  
                  import matplotlib.cm as cm
                  # Use a distinct colormap
@@ -1234,5 +1104,3 @@ class MaskImagePretrainingPolicy(BaseImagePolicy):
 
     def set_normalizer(self, normalizer: LinearNormalizer):
         self.normalizer.load_state_dict(normalizer.state_dict())
-
-

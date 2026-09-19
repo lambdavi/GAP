@@ -53,7 +53,7 @@ from diffusion_policy.utils import (
 )
 
 import warnings
-
+import pathlib
 
 
 class DummyWriter:
@@ -1282,8 +1282,16 @@ if __name__ == "__main__":
         if idx + 1 < len(sys.argv):
             config_path = sys.argv[idx + 1]
             print(f"Loading configuration from {config_path}")
-            with open(config_path, "r") as f:
-                config_defaults = yaml.safe_load(f)
+            repo_root = pathlib.Path(__file__).resolve().parents[1]
+            if str(repo_root) not in sys.path:
+                sys.path.insert(0, str(repo_root))
+            from gap.config_loader import load_merged_config
+
+            cfg_file = pathlib.Path(config_path)
+            if not cfg_file.is_absolute():
+                cfg_file = pathlib.Path.cwd() / cfg_file
+            config_defaults = load_merged_config(cfg_file)
+            print("  (merged with gap/configs/shared_architecture.yaml)")
             
             # Remove --config and its argument from sys.argv so tyro doesn't complain
             sys.argv.pop(idx)

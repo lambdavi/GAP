@@ -1,105 +1,27 @@
-# Comprehensive Configuration File for Unified RGB+Depth+Segmentation Diffusion Policy Training
-# Updated with all arguments from train_unified_viz_fusion_adv.py
+# ManiSkill GAP pretrain — dataset & run settings only.
+# Architecture: gap/configs/shared_architecture.yaml (merged at load time)
 
-# ---------------------------------------------------------------------------- #
-# Experiment Settings
-# ---------------------------------------------------------------------------- #
-exp_name: null                 # The name of this experiment (null will auto-generate based on config)
-seed: 1                         # Seed of the experiment
-torch_deterministic: true       # If toggled, `torch.backends.cudnn.deterministic=False`
-cuda: true                      # If toggled, cuda will be enabled by default
-track: true                     # If toggled, this experiment will be tracked with Weights and Biases
-capture_video: true             # Whether to capture videos of the agent performances
-sim_backend: "physx_cpu"        # The simulation backend to use for evaluation environments ("cpu" or "gpu")
-num_dataload_workers: 0         # The number of workers to use for loading the training data
+seed: 1
+track: true
+wandb_project_name: gap_maniskill_pretrain
+wandb_entity: null
+wandb_tags: [maniskill, gap, pretrain]
 
-# ---------------------------------------------------------------------------- #
-# WandB Settings
-# ---------------------------------------------------------------------------- #
-wandb_project_name: "gap_corl_pretrain_new" # The wandb's project name
-wandb_entity: null              # The entity (team) of wandb's project
-wandb_tags: ["hard", "debug"]    # Extra tags for wandb
+# --- ManiSkill dataset ---
+env_id: StackCube-v1
+demo_path: /mnt/beegfs-compat/dbuoso/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+num_demos: null
+demo_type: motionplanning
 
-# ---------------------------------------------------------------------------- #
-# Environment Settings
-# ---------------------------------------------------------------------------- #
-env_id: "StackPyramid-v1"          # The id of the environment
-obs_mode: "rgb"                 # Observation mode: "rgb", "depth", "segmentation", "rgb+depth", "rgb+segmentation", etc.
-control_mode: "pd_ee_delta_pose" # Control mode. Must match the demonstration dataset.
-max_episode_steps: 200          # Change the environments' max_episode_steps (null uses default)
-num_cameras: 2                  # Number of cameras in the environment
-active_seg: true               # If toggled, only use the active segmentation mask (IDs 10-18)
-binary_segmentation: false      # If toggled, treat segmentation masks as binary (foreground vs background)
-mask_rgb: false               # If toggled, mask RGB observations with segmentation masks
-soft_segmentation: false      # If toggled, use soft segmentation masks (gaussian blobs) instead of binary masks
-include_velocity: false         # If toggled, include velocity observations
-# ---------------------------------------------------------------------------- #
-# Data Settings
-# ---------------------------------------------------------------------------- #
-demo_path: "/mnt/beegfs-compat/dbuoso/maniskill/demos/StackPyramid-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pose.physx_cpu.h5" # Path to demo dataset
-num_demos: 500                  # Number of trajectories to load (null loads all)
-demo_type: "motionplanning"     # Additional tag for demo type
-val_ratio: 0.00                 # The ratio of demonstrations to use for validation
-sampling_strategy: "fps"        # Sampling strategy for action conditioning: "uniform" or "fps" (farthest point sampling)
-random_crop: false              # If toggled, use random crop augmentation during training
+# GAP object groups (StackCube / ManiSkill IDs)
+kp_object_ids: [10, 12, 13, 18, 19, 20]
+kp_per_object: [3, 2, 2, 3, 3, 3]
 
-# ---------------------------------------------------------------------------- #
-# Diffusion Policy & Model Architecture
-# ---------------------------------------------------------------------------- #
-lr: 0.0001                      # The learning rate of the diffusion policy
-obs_horizon: 2                  # Observation horizon (number of past observations to condition on)
-act_horizon: 8                  # Action horizon (number of actions to execute)
-pred_horizon: 16                # Prediction horizon (number of actions to predict)
-diffusion_step_embed_dim: 64    # Dimension of the diffusion step embedding
-unet_dims: [64, 128, 256]       # U-Net downsampling dimensions
-n_groups: 8                     # Number of groups for GroupNorm
-diffusion_scheduler: "DDPM"     # Diffusion scheduler: "DDPM" or "DDIM"
-num_diffusion_steps: 100        # Number of diffusion steps
-
-# Vision Encoder
-vision_model: "vc1" # Backbone: "plain_conv", "resnet18", "better_conv", "fast_resnet18", etc.
-fusion_mode: "late"             # Fusion strategy: 'early' (channel concat) or 'late' (separate encoders)
-separate_camera_weights: true   # If toggled, use separate weights for each camera in late fusion mode
-use_spatial_softmax: true       # If toggled, use spatial softmax in the model
-spatial_softmax_strategy: "topological" # Spatial softmax strategy: "vanilla" or "gaussian"
-spatial_softmax_version: "v2"
-temperature: 1              # Temperature parameter for spatial softmax
-num_keypoints: 16              # Number of keypoints for spatial softmax
-pretrained_encoder: true # If toggled, use a pretrained vision encoder
-freeze_backbone: true         # If toggled, freeze the backbone weights during training
-#pretrain_model: "r3m"
-# ---------------------------------------------------------------------------- #
-# Training & Evaluation
-# ---------------------------------------------------------------------------- #
-total_iters: 50100             # Total timesteps of the experiment
-batch_size: 128                 # Batch size
-log_freq: 1000                  # Frequency of logging metrics
-eval_freq: 5000                 # Frequency of evaluation
-additional_viz_freq: 5000      # Frequency of generating additional visualizations (attention maps, reconstruction)
-save_freq: 10000                 # Frequency of saving checkpoints (null saves only best)
-num_eval_episodes: 10          # Number of episodes to evaluate
-num_eval_envs: 10 # Number of parallel environments for evaluation
-warmup_iters: 50000
-warmup_then_freeze: false      # If toggled, freeze the vision model after warmup_iters
-# ---------------------------------------------------------------------------- #
-# Segmentation Model Settings
-# ---------------------------------------------------------------------------- #
-use_predicted_seg_dataset: false # If toggled, use the predicted segmentation from the dataset instead of ground truth
-#seg_model_path: "check_seg/segmentation_unet.pth"          # Path to the pretrained segmentation model for inference
-seg_model_path: null      # Path to the pretrained segmentation model for inference
-seg_num_classes: 4             # Number of classes for the segmentation model
-
-# ---------------------------------------------------------------------------- #
-# Loss Functions
-# ---------------------------------------------------------------------------- #
-loss_func: "mse"                # Loss function: "mse", "l1", etc.
-use_mask_loss: false           # Activates reconstruction loss (only with better_conv or resnet variants)
-mask_loss: "temp"               # Mask loss type: "dice", "bce", "mse", "wbce"
-mask_loss_weight: 0.01           # Weight of the mask reconstruction loss
-positive_weight: 20.0           # Positive class weight for weighted BCE loss
-decay_mask_loss: false          # If toggled, the mask loss weight will decay linearly to 0 over the course of training
-decay_end_iter: 10000          # The iteration at which the mask loss weight will reach 0 if decay_mask_loss is true
-kp_per_object: [3, 2, 2, 3, 3, 3]    # One entry per kp_object_id
-kp_object_ids: [10, 12, 13, 18, 19, 20] # Canonical IDs used to define keypoint groups
-gap_camera_object_ids: [[10, 15, 15, 18, 19, 20], [12, 13, 13, 18, 19, 20]] # Per-camera IDs aligned by index with kp_object_ids
-
+# --- Pretrain optimization ---
+total_iters: 50000
+batch_size: 128
+lr: 0.0001
+output_dir: runs/maniskill_pretrain
+log_freq: 1000
+save_freq: 10000
+additional_viz_freq: 5000

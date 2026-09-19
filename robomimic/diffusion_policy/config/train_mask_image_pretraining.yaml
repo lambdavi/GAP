@@ -1,2 +1,105 @@
 defaults:
-  - train_mask_image_pretraining_dino_branch
+  - task: lift_image_abs_pretrain
+
+name: train_mask_image_pretraining
+_target_: diffusion_policy.workspace.train_mask_image_pretraining_workspace.TrainMaskImagePretrainingWorkspace
+
+task_name: ${task.name}
+shape_meta: ${task.shape_meta}
+exp_name: "pretrain_images"
+
+horizon: 2
+n_obs_steps: 2
+n_action_steps: 8
+n_latency_steps: 0
+dataset_obs_steps: ${n_obs_steps}
+past_action_visible: False
+keypoint_visible_rate: 1.0
+obs_as_global_cond: True
+
+policy:
+  _target_: diffusion_policy.policy.mask_image_pretraining_policy.MaskImagePretrainingPolicy
+
+  shape_meta: ${shape_meta}
+  
+  # UPDATED IDs based on User Verification:
+  # For can environment: Can: 121, Gripper: 99, 203, 97 -> [99,203,97, 121]
+  # For lift environment: Box: 85, Gripper: 71, 73, 76 -> [71,73,76,85]
+  kp_object_ids: [71, 73, 76, 85]
+  kp_per_object: [4, 4, 4, 4]
+
+  # kp_object_names: ["box", "gripper"]   # Filter by keyword
+  # match_keywords_to_ids: True          # Enable keyword matching
+  horizon: ${horizon}
+  loss_type: "simple_blob_fixed"
+  use_center_loss: true
+  use_spread_loss: true
+  use_diversity_loss: true
+  use_rigid_loss: true
+  obs_encoder:
+    _target_: diffusion_policy.model.vision.multi_image_obs_encoder_pretrain.MultiImageObsEncoder
+    shape_meta: ${shape_meta}
+    rgb_model:
+      _target_: diffusion_policy.model.vision.model_getter.get_medium_resnet
+      name: 'lerobot_resnet18' 
+      use_spatial_softmax: True
+      spatial_softmax_num_keypoints: 16
+    resize_shape: null
+    crop_shape: [76, 76]
+    # constant center crop
+    random_crop: True
+    use_group_norm: True
+    share_rgb_model: False
+    imagenet_norm: False
+
+dataloader:
+  batch_size: 64
+  num_workers: 4
+  shuffle: True
+  pin_memory: True
+  persistent_workers: False
+
+val_dataloader:
+  batch_size: 64
+  num_workers: 4
+  shuffle: False
+  pin_memory: True
+  persistent_workers: False
+
+optimizer:
+  _target_: torch.optim.AdamW
+  lr: 1.0e-4
+  betas: [0.95, 0.999]
+  eps: 1.0e-8
+  weight_decay: 1.0e-6
+
+training:
+  device: "cuda:0"
+  seed: 42
+  debug: False
+  resume: True
+  # optimization
+  lr_scheduler: cosine
+  lr_warmup_steps: 50
+  num_epochs: 500
+  gradient_accumulate_every: 1
+  # logging
+  tqdm_interval_sec: 1.0
+  checkpoint_every: 50
+  
+checkpoint:
+  topk:
+    monitor_key: train_loss
+    mode: min
+    k: 5
+    format_str: 'epoch={epoch:04d}-train_loss={train_loss:.3f}.ckpt'
+  save_last_ckpt: True
+  save_last_snapshot: False
+
+logging:
+  group: ${exp_name}
+  id: null
+  mode: online
+  name: ${now:%Y.%m.%d}-${now:%H.%M.%S}_${name}_${task_name}
+  project: diffusion_policy_pretrain
+  resume: True

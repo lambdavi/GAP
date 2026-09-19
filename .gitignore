@@ -1,3 +1,7 @@
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+gap_messy
+__pycache__
+*/__pycache__/*
+*/runs/*

@@ -1,0 +1,33 @@
+# Shared vision encoder + diffusion policy architecture.
+# Loaded automatically by maniskill/pretrain.py, robomimic/pretrain.py, and maniskill/train.py.
+# Override any key in benchmark-specific yaml configs.
+
+# --- Observation / cameras ---
+obs_horizon: 2
+num_cameras: 2
+
+# --- GAP vision encoder ---
+vision_model: dino_v2
+fusion_mode: late
+separate_camera_weights: true
+use_spatial_softmax: true
+spatial_softmax_strategy: vanilla
+spatial_softmax_version: v2
+temperature: 1
+num_keypoints: 16
+vit_upsample_first: true
+post_adapter_layer_norm: false
+
+# --- Diffusion policy (downstream BC) ---
+act_horizon: 8
+pred_horizon: 16
+diffusion_step_embed_dim: 64
+unet_dims: [64, 128, 256]
+n_groups: 8
+diffusion_scheduler: DDPM
+num_diffusion_steps: 100
+
+# --- Loading GAP checkpoint into train ---
+pretrained_encoder: true
+freeze_backbone: true
+freeze_adapters: false

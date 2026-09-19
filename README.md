@@ -76,11 +76,91 @@ demos/
 
 Segmentation masks are used during GAP pre-training but are **not required** for downstream policy training.
 
+## Shared architecture
+
+Vision encoder + diffusion policy architecture is defined once in  
+`gap/configs/shared_architecture.yaml` and merged into:
+
+- `maniskill/configs/conf_pretrain.yaml`
+- `robomimic/configs/conf_pretrain_lift.yaml`
+- `maniskill/configs/conf_train.yaml`
+
+Benchmark yaml files only contain dataset paths, object IDs, and run hyperparameters (batch size, iters, wandb). Change architecture in one place.
+
 ## 🧭 GAP Pre-training
 
-GAP pre-trains only the spatial adapter on a proxy manipulation environment using segmentation-supervised keypoint losses. No action labels are needed.
+GAP pre-trains only the spatial adapter on segmentation-supervised keypoint losses. No action labels, no Hydra.
 
-TODO
+Shared code lives in `gap/` (loss, encoder builder, trainer). Each benchmark has a thin `pretrain.py` + yaml config.
+
+### ManiSkill
+
+```bash
+cd maniskill
+conda activate gap   # see environment.yml
+bash scripts/pretrain.sh --demo-path /path/to/demos/trajectory.rgb+segmentation+depth....h5
+```
+
+Or directly:
+
+```bash
+python maniskill/pretrain.py --config configs/conf_pretrain.yaml --demo-path /path/to/demos.h5
+```
+
+Checkpoint: `runs/maniskill_pretrain/checkpoints/pretrain_final.pt`
+
+**Downstream StackCube training** (default config matches historical VC1 GAP runs):
+
+```bash
+cd maniskill
+bash scripts/train.sh \
+  --demo_path /path/to/StackCube-v1/demos.h5 \
+  --pretrained_vision_encoder_path runs/maniskill_pretrain/checkpoints/pretrain_final.pt
+```
+
+Default settings in `configs/conf_train.yaml`: StackCube-v1, 50 demos, seed 7, VC1, spatial softmax v2, lr 0.001, frozen backbone.
+
+### RoboMimic (Lift cube)
+
+```bash
+cd robomimic
+bash scripts/pretrain.sh --dataset-path data/robomimic/datasets/lift/ph/image_seg.hdf5
+```
+
+Or directly:
+
+```bash
+python robomimic/pretrain.py --config configs/conf_pretrain_lift.yaml
+```
+
+Checkpoint: `runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt`
+
+Metrics and keypoint visualizations are logged to **Weights & Biases** when `track: true` in the config (or pass `--track`). Scalars use the `pretrain/*` prefix (loss, center, spread, diversity, rigid); images include `keypoints` and `spatial_softmax_viz`.
+
+The legacy Hydra-based RoboMimic pretrain (`train.py --config-name=train_mask_image_pretraining_dino`) is deprecated; use `pretrain.py` instead.
+
+### RoboMimic downstream BC (Square + DINO GAP)
+
+After RoboMimic GAP pretrain, train diffusion policy on Square:
+
+```bash
+cd robomimic
+bash scripts/train_square_dino.sh \
+  DATASET_PATH=/path/to/square/ph/image.hdf5 \
+  GAP_CKPT=runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt
+```
+
+Or with Hydra directly:
+
+```bash
+cd robomimic
+python train.py --config-name=train_diffusion_unet_image_square_vc1_gap \
+  task.dataset_path=/path/to/square/ph/image.hdf5 \
+  training.pretrained_obs_encoder_checkpoint=runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt
+```
+
+Config: `diffusion_policy/config/train_diffusion_unet_image_square_vc1_gap.yaml`  
+Uses shared VC1 architecture from `gap/configs/shared_architecture.yaml`.
 
 ## 🚀 Downstream Policy Training
 
@@ -88,16 +168,24 @@ After GAP pre-training, train a Diffusion Policy on your target task with the fr
 
 ```bash
 cd maniskill
+bash scripts/train.sh \
+  --demo_path /path/to/demos/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5 \
+  --pretrained_vision_encoder_path runs/maniskill_pretrain/checkpoints/pretrain_final.pt
+```
+
+Or override individual settings:
+
+```bash
 python train.py \
   --config configs/conf_train.yaml \
   --env_id StackCube-v1 \
   --demo_path /path/to/demos/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5 \
-  --num_demos 15 \
-  --vision_model dino_v3 \
+  --num_demos 50 \
+  --vision_model vc1 \
+  --spatial_softmax_version v2 \
   --pretrained_encoder \
   --freeze_backbone \
-  --freeze_adapters \
-  --pretrained_vision_encoder_path runs/<pretrain_run>/checkpoints/best_eval_success_once.pt
+  --pretrained_vision_encoder_path runs/<pretrain_run>/checkpoints/pretrain_final.pt
 ```
 
 Key settings in `configs/conf_train.yaml`:
@@ -117,12 +205,15 @@ Evaluation runs automatically during training. Results are logged to TensorBoard
 
 ```
 GAP/
-├── maniskill/              # ManiSkill benchmark (pre-training + policy training)
-│   ├── train.py            # Diffusion Policy training
-│   ├── configs/            # Experiment configs
-│   └── diffusion_policy/   # Model components (adapter, spatial softmax, AFA, etc.)
-├── robomimic/              # RoboMimic benchmark (coming soon)
-└── media/                  # Assets
+├── gap/                    # Shared GAP core (loss, encoder, trainer, datasets)
+├── maniskill/              # ManiSkill benchmark (pretrain + policy training)
+│   ├── pretrain.py
+│   ├── train.py
+│   └── configs/
+├── robomimic/              # RoboMimic benchmark
+│   ├── pretrain.py
+│   └── configs/
+└── media/
 ```
 
 ## Citation

@@ -1,110 +1,50 @@
-# Comprehensive Configuration File for Unified RGB+Depth+Segmentation Diffusion Policy Training
-# Updated with all arguments from train_unified_viz_fusion_adv.py
+# ManiSkill diffusion policy train (StackCube) — dataset & run settings only.
+# Architecture: gap/configs/shared_architecture.yaml (merged at load time)
 
-# ---------------------------------------------------------------------------- #
-# Experiment Settings
-# ---------------------------------------------------------------------------- #
-exp_name: null                 # The name of this experiment (null will auto-generate based on config)
-seed: 1                         # Seed of the experiment
-torch_deterministic: true       # If toggled, `torch.backends.cudnn.deterministic=False`
-cuda: true                      # If toggled, cuda will be enabled by default
-track: true                     # If toggled, this experiment will be tracked with Weights and Biases
-capture_video: true             # Whether to capture videos of the agent performances
-sim_backend: "physx_cpu"        # The simulation backend to use for evaluation environments ("cpu" or "gpu")
-num_dataload_workers: 0         # The number of workers to use for loading the training data
-
-# ---------------------------------------------------------------------------- #
-# WandB Settings
-# ---------------------------------------------------------------------------- #
-wandb_project_name: "gap_corl_train" # The wandb's project name
-wandb_entity: null              # The entity (team) of wandb's project
-wandb_tags: ["debug"]    # Extra tags for wandb
+seed: 7
+track: true
+wandb_project_name: "release_sept"
+wandb_entity: null
+wandb_tags: [final]
 wandb_group: null
-# ---------------------------------------------------------------------------- #
-# Environment Settings
-# ---------------------------------------------------------------------------- #
-env_id: "StackCube-v1"          # The id of the environment
-obs_mode: "rgb"                 # Observation mode: "rgb", "depth", "segmentation", "rgb+depth", "rgb+segmentation", etc.
-control_mode: "pd_ee_delta_pos" # Control mode. Must match the demonstration dataset.
-max_episode_steps: 200          # Change the environments' max_episode_steps (null uses default)
-num_cameras: 2                  # Number of cameras in the environment
-active_seg: false               # If toggled, only use the active segmentation mask (IDs 10-18)
-binary_segmentation: false      # If toggled, treat segmentation masks as binary (foreground vs background)
-mask_rgb: false               # If toggled, mask RGB observations with segmentation masks
-soft_segmentation: false      # If toggled, use soft segmentation masks (gaussian blobs) instead of binary masks
-include_velocity: false         # If toggled, include velocity observations
-# ---------------------------------------------------------------------------- #
-# Data Settings
-# ---------------------------------------------------------------------------- #
-#demo_path: "/beegfs-scratch/dbuoso/maniskill/demos/StackCube-v2/StackCube-v1/motionplanning/20251203_160409.rgb+segmentation.pd_ee_delta_pos.physx_cpu.h5" # Path to demo dataset
-demo_path: "/mnt/dbuoso/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5" # Path to demo dataset
-#demo_path: "/leonardo_work/IscrB_DRSoRo/dbuoso/maniskill/demos/StackCube-v2/StackCube-v1/motionplanning/trajectory_white_table.rgb+segmentation.pd_ee_delta_pos.physx_cpu.h5"
-num_demos: null # Number of trajectories to load (null loads all)
-demo_type: "motionplanning"     # Additional tag for demo type
-val_ratio: 0.00                 # The ratio of demonstrations to use for validation
-sampling_strategy: "uniform"        # Sampling strategy for action conditioning: "uniform" or "fps" (farthest point sampling)
-random_crop: false              # If toggled, use random crop augmentation during training
 
-# ---------------------------------------------------------------------------- #
-# Diffusion Policy & Model Architecture
-# ---------------------------------------------------------------------------- #
-lr: 0.0001                    # The learning rate of the diffusion policy
-obs_horizon: 2                  # Observation horizon (number of past observations to condition on)
-act_horizon: 8                  # Action horizon (number of actions to execute)
-pred_horizon: 16                # Prediction horizon (number of actions to predict)
-diffusion_step_embed_dim: 64    # Dimension of the diffusion step embedding
-unet_dims: [512, 1024, 2048]       # U-Net downsampling dimensions
-n_groups: 8                     # Number of groups for GroupNorm
-diffusion_scheduler: "DDPM"     # Diffusion scheduler: "DDPM" or "DDIM"
-num_diffusion_steps: 100        # Number of diffusion steps
+# --- ManiSkill task & dataset ---
+env_id: StackCube-v1
+obs_mode: rgb
+control_mode: pd_ee_delta_pos
+max_episode_steps: 200
+active_seg: true
+demo_path: /data/dbuoso/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+num_demos: 50
+demo_type: motionplanning
+val_ratio: 0.00
+sampling_strategy: uniform
+random_crop: false
 
-# Vision Encoder
-vision_model: "lerobot_resnet50" # Backbone: "plain_conv", "resnet18", "better_conv", "fast_resnet18", etc.
-fusion_mode: "late"             # Fusion strategy: 'early' (channel concat) or 'late' (separate encoders)
-separate_camera_weights: true   # If toggled, use separate weights for each camera in late fusion mode
-use_spatial_softmax: true       # If toggled, use spatial softmax in the model
-spatial_softmax_strategy: "vanilla" # Spatial softmax strategy: "vanilla" or "afa"
-spatial_softmax_version: "v1"
-temperature: 1             # Temperature parameter for spatial softmax
-num_keypoints: 16              # Number of keypoints for spatial softmax
-pretrained_encoder: true # If toggled, use a pretrained vision encoder
-freeze_backbone: true        # If toggled, freeze the backbone weights during training
-use_lora: false
+# --- Sim / logging ---
+sim_backend: physx_cpu
+num_dataload_workers: 0
+capture_video: true
 
-#pretrain_model: "r3m" # null = from scratch, resnet18 to load pretrained on imagenet, r3m to load r3m
-
-#pretrained_vision_encoder_path: "runs/PlaceSphere-v1-late-rgb--200-lerobot_resnet18-ss-van1--DDPM__1770976296/checkpoints/best_eval_success_once.pt" # White table pretr
-#pretrained_vision_encoder_path: "runs/PlaceSphere-v1-late-rgb--200-lerobot_resnet18-ss-van1--DDPM__1771260165/checkpoints/best_eval_success_once.pt" # White table pretr + all_kps
-
-
-#pretrained_vision_encoder_path: "runs/PlaceSphere-v1-late-rgb--200-lerobot_resnet50-ss-van1--DDPM__1771283277/checkpoints/best_eval_success_once.pt" # White table pretr + all_kps
-
-
-# ---------------------------------------------------------------------------- #
-# Training & Evaluation
-# ---------------------------------------------------------------------------- #
-total_iters: 50000             # Total timesteps of the experiment
-batch_size: 256               # Batch size
-#batch_size: 64               # Batch size
-log_freq: 1000                  # Frequency of logging metrics
-eval_freq: 5000                 # Frequency of evaluation
+# --- Policy training ---
+lr: 0.001
+total_iters: 50000
+batch_size: 256
+log_freq: 1000
+eval_freq: 5000
+additional_viz_freq: 5000
+save_freq: null
+num_eval_episodes: 100
+num_eval_envs: 10
 gradient_accumulation_steps: 1
 gradient_checkpointing: false
-additional_viz_freq: 5000      # Frequency of generating additional visualizations (attention maps, reconstruction)
-save_freq: null                 # Frequency of saving checkpoints (null saves only best)
-num_eval_episodes: 100          # Number of episodes to evaluate
-num_eval_envs: 10               # Number of parallel environments for evaluation
-# ---------------------------------------------------------------------------- #
-# Segmentation Model Settings
-# ---------------------------------------------------------------------------- #
-use_predicted_seg_dataset: false # If toggled, use the predicted segmentation from the dataset instead of ground truth
-#seg_model_path: "check_seg/segmentation_unet.pth"          # Path to the pretrained segmentation model for inference
-seg_model_path: null      # Path to the pretrained segmentation model for inference
-seg_num_classes: 4             # Number of classes for the segmentation model
 
-# ---------------------------------------------------------------------------- #
-# Loss Functions
-# ---------------------------------------------------------------------------- #
-loss_func: "mse"                # Loss function: "mse", "l1", etc.
+# --- GAP checkpoint ---
+pretrained_vision_encoder_path: runs/maniskill_pretrain/checkpoints/pretrain_final.pt
 
-
+# --- Misc ---
+loss_func: mse
+use_predicted_seg_dataset: false
+seg_model_path: null
+seg_num_classes: 4
+use_lora: false

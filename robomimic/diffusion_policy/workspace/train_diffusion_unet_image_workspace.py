@@ -88,6 +88,16 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
                 if k.startswith(prefix):
                     encoder_state_dict[k[len(prefix):]] = v
         
+        elif 'visual_encoder' in payload:
+            # GAP shared pretrain checkpoint (gap/trainer.py)
+            print("Detected GAP pretrain checkpoint format")
+            ve_sd = payload['visual_encoder']
+            if hasattr(self.model.obs_encoder, 'key_model_map') and 'rgb' in self.model.obs_encoder.key_model_map:
+                encoder_state_dict = {f"key_model_map.rgb.{k}": v for k, v in ve_sd.items()}
+            else:
+                encoder_state_dict = ve_sd
+            print(f"Extracted {len(encoder_state_dict)} encoder parameters from 'visual_encoder'")
+
         elif 'agent' in payload or 'ema_agent' in payload:
             # Maniskill (train_sphere_fix.py) checkpoint format
             print("Detected Maniskill checkpoint format")
@@ -133,7 +143,10 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
             print(f"Extracted {len(encoder_state_dict)} encoder parameters from '{agent_key}'")
         
         else:
-            raise ValueError(f"Unrecognized checkpoint format. Expected 'state_dicts.model' or 'agent'/'ema_agent' keys in checkpoint.")
+            raise ValueError(
+                "Unrecognized checkpoint format. Expected 'state_dicts.model', "
+                "'visual_encoder', or 'agent'/'ema_agent' keys in checkpoint."
+            )
         
         
         if len(encoder_state_dict) == 0:

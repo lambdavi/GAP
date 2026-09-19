@@ -12,16 +12,13 @@ sys.stderr = open(sys.stderr.fileno(), mode='w', buffering=1)
 import hydra
 from omegaconf import OmegaConf
 import pathlib
+from diffusion_policy.common.hydra_compat import hydra_main, register_eval_resolver
 from diffusion_policy.workspace.base_workspace import BaseWorkspace
 
-# allows arbitrary python code execution in configs using the ${eval:''} resolver
-OmegaConf.register_new_resolver("eval", eval, replace=True)
+register_eval_resolver()
 
-@hydra.main(
-    version_base=None,
-    config_path=str(pathlib.Path(__file__).parent.joinpath(
-        'diffusion_policy','config'))
-)
+@hydra_main(str(pathlib.Path(__file__).parent.joinpath(
+        'diffusion_policy','config')))
 def main(cfg: OmegaConf):
     # resolve immediately so all the ${now:} resolvers
     # will use the same time.
