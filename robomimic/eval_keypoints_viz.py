@@ -234,8 +234,7 @@ def main(checkpoint, output, device, batch_size, steps, dataset_path, resize):
                 fig.canvas.draw()
                 
                 # Convert to numpy buffer (H_fig, W_fig, 3)
-                img_data = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-                img_data = img_data.reshape(fig.canvas.get_width_height()[::-1] + (3,))
+                img_data = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
                 plt.close(fig)
                 
                 # Resize if requested (on the final matplotlib render)

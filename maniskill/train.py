@@ -55,6 +55,13 @@ from diffusion_policy.utils import (
 import warnings
 import pathlib
 
+# Register custom ManiSkill tasks (StackCube-e). Official tasks come from
+# `import mani_skill.envs` in diffusion_policy.make_env.
+_MS_ROOT = pathlib.Path(__file__).resolve().parent
+if str(_MS_ROOT) not in sys.path:
+    sys.path.insert(0, str(_MS_ROOT))
+import env.stack_cube_e  # noqa: F401
+
 
 class DummyWriter:
     def add_text(self, *args, **kwargs): pass
@@ -661,7 +668,7 @@ class Agent(nn.Module):
             self.backbone = DinoBackbone(
                 in_channels=backbone_in,
                 model_version="v2" if "v2" in args.vision_model else "v3",
-                size="small" if "s" in args.vision_model else "base",
+                size="small" if args.vision_model.endswith("_s") else "base",
                 patch_size=14,
                 normalize_input=False,
                 upsample_first=args.vit_upsample_first,
@@ -730,8 +737,15 @@ class Agent(nn.Module):
              loaded_sd = state_dict
              state_dict = None
              
-             if "visual_encoder" in loaded_sd:
+             is_gap_ckpt = "visual_encoder" in loaded_sd
+             if is_gap_ckpt:
                  state_dict = loaded_sd["visual_encoder"]
+                 ckpt_vision = (loaded_sd.get("cfg") or {}).get("vision_model")
+                 if ckpt_vision is not None and ckpt_vision != args.vision_model:
+                     raise RuntimeError(
+                         f"GAP checkpoint was pre-trained with vision_model={ckpt_vision!r} but "
+                         f"training uses vision_model={args.vision_model!r}. Use matching backbones."
+                     )
              elif "ema_agent" in loaded_sd:
                  print("Found 'ema_agent' in checkpoint, extracting visual encoder from it.")
                  full_agent_sd = loaded_sd["ema_agent"]
@@ -898,6 +912,17 @@ class Agent(nn.Module):
              
              for k in keys_to_remove:
                  del state_dict[k]
+
+             if is_gap_ckpt:
+                 # A GAP checkpoint must initialize every adapter weight; never skip silently.
+                 missing_gap = [k for k in model_sd if k not in state_dict and "backbone" not in k]
+                 if keys_to_remove or missing_gap:
+                     raise RuntimeError(
+                         "GAP checkpoint does not match the encoder architecture. "
+                         f"Shape mismatches: {keys_to_remove[:5]}; missing adapter keys: {missing_gap[:5]}. "
+                         "Check vision_model / num_keypoints / fusion_mode against the pre-training config."
+                     )
+                 print(f"GAP checkpoint: loaded {len(state_dict)} tensors (all adapter weights matched).")
              # -------------------------------------------------
              
              # Attempt to load
@@ -1310,7 +1335,9 @@ if __name__ == "__main__":
         # Filter out keys that are not in Args
         filtered_config = {k: v for k, v in config_defaults.items() if k in valid_keys}
         # Warn about ignored keys
-        ignored_keys = set(config_defaults.keys()) - valid_keys
+        # GAP loss keys live in the shared yaml and are only used by pre-training.
+        gap_loss_keys = {k for k in config_defaults if k.endswith(("_weight", "_loss")) or k in ("diversity_margin", "spread_scale")}
+        ignored_keys = set(config_defaults.keys()) - valid_keys - gap_loss_keys
         if ignored_keys:
             print(f"Warning: The following keys in config were ignored as they are not in Args: {ignored_keys}")
         default_args = Args(**filtered_config)
@@ -1342,7 +1369,7 @@ if __name__ == "__main__":
             args.fusion_mode,
             safe_obs_mode,
             demo_suffix,
-            "pr" if args.pretrained_encoder else "" + "fz" if args.freeze_backbone else "" + args.vision_model,
+            ("pr" if args.pretrained_encoder else "") + ("fz" if args.freeze_backbone else "") + args.vision_model,
             f"ss-{args.spatial_softmax_strategy[:3]}{args.temperature}" if args.use_spatial_softmax else "",
             f"mask_rgb" if args.mask_rgb else "",
             args.diffusion_scheduler
@@ -1352,34 +1379,17 @@ if __name__ == "__main__":
 
     run_name = f"{args.exp_name}__{timestamp}__{args.seed}"
 
-    # --- FIX 2: Use SCRATCH instead of HOME ---
-    # Leonardo/Slurm usually defines CINECA_SCRATCH. 
-    # If not found, it falls back to current directory (but prints a warning).
-    scratch_dir = os.environ.get("CINECA_SCRATCH")
-    if scratch_dir:
-        # Save to: /leonardo_scratch/large/user/.../runs/run_name
-        base_log_path = os.path.join(scratch_dir, "runs", run_name)
-    else:
-        print("WARNING: $CINECA_SCRATCH not found. Writing to local ./runs directory (Risk of Quota error).")
-        base_log_path = f"runs/{run_name}"
+    # Runs are written to $GAP_RUNS_DIR/<run_name> (default: ./runs/<run_name>).
+    base_log_path = os.path.join(os.environ.get("GAP_RUNS_DIR", "runs"), run_name)
 
     if args.demo_path.endswith(".h5"):
         import json
 
         json_file = args.demo_path[:-2] + "json"
-        # 1. Use repr() to reveal hidden characters like \n or spaces
-        print(f"DEBUG PATH: {repr(json_file)}")
-
-        # 2. check absolute path
-        print(f"DEBUG ABS:  {os.path.abspath(json_file)}")
-
-        # 3. Check if the user running the script can actually see it
-        print(f"DEBUG EXISTS: {os.path.exists(json_file)}")
         if not os.path.exists(json_file):
-            json_file = json_file.replace("/beegfs-scratch/", "/mnt/beegfs-compat/")
-            args.demo_path = args.demo_path.replace("/beegfs-scratch/", "/mnt/beegfs-compat/")
-        # 4. Check CWD just in case
-        print(f"DEBUG CWD: {os.getcwd()}")
+            raise FileNotFoundError(
+                f"Demo metadata {json_file} not found (expected next to {args.demo_path})."
+            )
         with open(json_file, "r") as f:
             demo_info = json.load(f)
             if "control_mode" in demo_info["env_info"]["env_kwargs"]:

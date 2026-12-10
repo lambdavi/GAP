@@ -5,3 +5,42 @@ gap_messy
 __pycache__
 */__pycache__/*
 */runs/*
+
+# Local-only: wandb logs, personal notes
+wandb/
+*/wandb/
+gap_paper_summary_and_repository_structure.md
+
+# Local-only: legacy / backup code kept on disk but not released
+maniskill/diffusion_policy/gap_loss.py
+maniskill/diffusion_policy/utils_new_tod.py
+robomimic/README_old.md
+robomimic/diffusion_policy/dataset/robomimic_replay_image_dataset_new_bkp.py
+robomimic/diffusion_policy/dataset/robomimic_replay_image_dataset_original.py
+robomimic/diffusion_policy/env/robomimic/robomimic_image_wrapper_original.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_bkp.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_bkp2.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_bkp_semiheavy.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_bkp_weighted.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_heavy.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_heavy_old.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_original.py
+robomimic/diffusion_policy/policy/mask_image_pretraining_policy_unweighted.py
+robomimic/diffusion_policy/workspace/train_diffusion_unet_image_workspace_bkp-py
+robomimic/diffusion_policy/workspace/train_diffusion_unet_image_workspace_bkp.py
+robomimic/diffusion_policy/workspace/train_mask_image_pretraining_workspace.py
+robomimic/diffusion_policy/model/vision/multi_image_obs_encoder_pretrain.py
+robomimic/diffusion_policy/config/task/lift_image_abs_pretrain.yaml
+robomimic/diffusion_policy/config/train_mask_image_pretraining.yaml
+robomimic/diffusion_policy/config/train_mask_image_pretraining_dino.yaml
+robomimic/diffusion_policy/config/train_mask_image_pretraining_dino_branch.yaml
+robomimic/diffusion_policy/config/train_mask_image_pretraining_vc1.yaml
+robomimic/diffusion_policy/config/train_mask_image_pretraining_vc1_branch.yaml
+maniskill/pixi.toml
+maniskill/README.md
+
+# Datasets and training outputs
+maniskill/data/
+robomimic/data/
+condaenv.*.requirements.txt

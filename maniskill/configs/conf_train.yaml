@@ -1,25 +1,36 @@
-# ManiSkill diffusion policy train (StackCube) — dataset & run settings only.
-# Architecture: gap/configs/shared_architecture.yaml (merged at load time)
+# ManiSkill StackCube-e diffusion policy training with a GAP-initialized encoder.
+# Encoder architecture + GAP settings: gap/configs/shared_architecture.yaml (merged at load time).
 
 seed: 7
 track: true
-wandb_project_name: "release_sept"
+wandb_project_name: gap_maniskill_train
 wandb_entity: null
-wandb_tags: [final]
+wandb_tags: [stackcube, gap]
 wandb_group: null
 
 # --- ManiSkill task & dataset ---
-env_id: StackCube-v1
+# StackCube-e (maniskill/env/stack_cube_e.py): StackCube-v1 without cube z-rotation randomization.
+# Demos are the official StackCube-v1 motion-planning demos replayed with rgb+segmentation.
+env_id: StackCube-e
 obs_mode: rgb
 control_mode: pd_ee_delta_pos
 max_episode_steps: 200
 active_seg: true
-demo_path: /data/dbuoso/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
-num_demos: 50
+demo_path: data/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+num_demos: 50             # paper: 15 / 20 / 30 / 50
 demo_type: motionplanning
 val_ratio: 0.00
 sampling_strategy: uniform
 random_crop: false
+
+# --- Diffusion policy (ManiSkill setting used for the paper's StackCube results) ---
+act_horizon: 8
+pred_horizon: 16
+diffusion_step_embed_dim: 64
+unet_dims: [64, 128, 256]
+n_groups: 8
+diffusion_scheduler: DDPM
+num_diffusion_steps: 100
 
 # --- Sim / logging ---
 sim_backend: physx_cpu
@@ -34,13 +45,13 @@ log_freq: 1000
 eval_freq: 5000
 additional_viz_freq: 5000
 save_freq: null
-num_eval_episodes: 100
+num_eval_episodes: 100    # metric reported in the paper: eval/success_once
 num_eval_envs: 10
 gradient_accumulation_steps: 1
 gradient_checkpointing: false
 
-# --- GAP checkpoint ---
-pretrained_vision_encoder_path: runs/maniskill_pretrain/checkpoints/pretrain_final.pt
+# --- GAP checkpoint (RoboMimic Lift pre-training, see robomimic/scripts/pretrain.sh) ---
+pretrained_vision_encoder_path: ../robomimic/runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt
 
 # --- Misc ---
 loss_func: mse

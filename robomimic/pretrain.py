@@ -16,7 +16,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from gap.config_loader import load_merged_config
 from gap.datasets.robomimic import RobomimicPretrainDataset
-from gap.trainer import GAPPretrainConfig, GAPPretrainer
+from gap.trainer import GAPPretrainConfig, GAPPretrainer, apply_loss_overrides
 
 
 @dataclass
@@ -27,6 +27,7 @@ class PretrainArgs:
     vision_model: Optional[str] = None
     batch_size: Optional[int] = None
     total_iters: Optional[int] = None
+    num_demos: Optional[int] = None
     device: str = "cuda:0"
     track: bool = False
 
@@ -44,7 +45,7 @@ def _build_cfg_from_yaml(yaml_cfg: dict, args) -> GAPPretrainConfig:
         vision_model=yaml_cfg.get("vision_model", "vc1"),
         num_keypoints=yaml_cfg.get("num_keypoints", 16),
         spatial_softmax_strategy=yaml_cfg.get("spatial_softmax_strategy", "vanilla"),
-        total_iters=yaml_cfg.get("total_iters", 50000),
+        total_iters=yaml_cfg.get("total_iters", 10000),
         batch_size=yaml_cfg.get("batch_size", 64),
         lr=yaml_cfg.get("lr", 1e-4),
         output_dir=yaml_cfg.get("output_dir", "runs/robomimic_lift_pretrain"),
@@ -65,6 +66,7 @@ def _build_cfg_from_yaml(yaml_cfg: dict, args) -> GAPPretrainConfig:
         post_adapter_layer_norm=yaml_cfg.get("post_adapter_layer_norm", False),
         temperature=yaml_cfg.get("temperature", 1.0),
     )
+    apply_loss_overrides(cfg, yaml_cfg)
     if args.output_dir is not None:
         cfg.output_dir = args.output_dir
     if args.vision_model is not None:
@@ -93,17 +95,23 @@ def main():
     else:
         dataset_path = yaml_cfg["dataset_path"]
 
+    num_demos = args.num_demos if args.num_demos is not None else yaml_cfg.get("num_demos")
+
     train_ds = RobomimicPretrainDataset(
         dataset_path=dataset_path,
         horizon=cfg.obs_horizon,
         seed=cfg.seed,
         train=True,
+        val_ratio=yaml_cfg.get("val_ratio", 0.0),
+        max_demos=num_demos,
     )
     val_ds = RobomimicPretrainDataset(
         dataset_path=dataset_path,
         horizon=cfg.obs_horizon,
         seed=cfg.seed,
         train=False,
+        val_ratio=yaml_cfg.get("val_ratio", 0.0),
+        max_demos=num_demos,
     )
 
     train_loader = DataLoader(
@@ -122,10 +130,10 @@ def main():
         pin_memory=True,
     )
 
-    print(f"GAP RoboMimic pretrain | dataset={dataset_path}")
+    print(f"GAP RoboMimic pretrain | dataset={dataset_path} num_demos={num_demos}")
     print(f"  vision={cfg.vision_model} keypoints={cfg.num_keypoints} iters={cfg.total_iters}")
     trainer = GAPPretrainer(cfg)
-    trainer.train(train_loader, val_loader)
+    trainer.train(train_loader, val_loader if len(val_ds) > 0 else None)
 
 
 if __name__ == "__main__":

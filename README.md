@@ -25,9 +25,13 @@ GAP improves data-efficient visuomotor policy learning in robotic manipulation b
 
 ## 🔥 News
 
-- **[2026/06/10]** Code release for ManiSkill experiments.
+- **[2026/12/10]** First public code release: GAP pre-training, losses, and diffusion-policy training/evaluation for RoboMimic (Can, Square, Tool Hang) and ManiSkill (StackCube).
 - **[2026/05/15]** Paper released on [arXiv](https://arxiv.org/abs/2605.15836). See the [project page](https://lambdavi.github.io/gap) for results and videos.
-- **[Coming soon]** RoboMimic benchmark code and pre-trained checkpoints.
+
+### ⏳ Coming soon
+
+- Scripts that reproduce every table and ablation of the paper end-to-end (all demo budgets, seeds, and baselines: E-E fine-tuning, frozen VFM + SS, AFA).
+- Pre-trained GAP checkpoints and trained policies on the Hugging Face Hub.
 
 ## 💡 Why GAP Works
 
@@ -41,178 +45,116 @@ GAP adds a lightweight, **action-free pre-training stage** for the spatial adapt
 
 When transferred to downstream manipulation tasks, the GAP-regularized adapter serves as a highly reliable coordinate interface for a Diffusion Policy.
 
-## ⚙️ Environment Setup
+## ⚙️ Installation
 
-GAP experiments can be set up with **Conda**. The reference configuration uses **PyTorch 2.7.1** and **ManiSkill 3.0.1**.
+One conda environment covers both benchmarks (Linux + NVIDIA GPU; PyTorch 2.7.1, ManiSkill 3.0.1, robosuite 1.5.1, robomimic v0.5.0):
 
 ```bash
-cd maniskill
-conda env create -n gap -f environment.yml
+bash setup_env.sh          # creates the `gap` env from environment.yml, then installs robomimic and VC-1
 conda activate gap
 ```
 
-**Optional:** install additional backbone dependencies if needed:
-
-```bash
-pip install -e deps/Maniskill   # custom ManiSkill fork (if applicable)
-pip install -e deps/r3m         # R3M backbone
-pip install -e deps/vc1         # VC-1 backbone
-```
-
-Supported vision backbones include **DINOv2**, **DINOv3**, **VC-1**, **R3M**, and **LeRobot ResNet** variants. DINO weights are downloaded automatically via Hugging Face on first use.
+`setup_env.sh` installs robomimic with `--no-deps` (its pins would downgrade `diffusers`/`transformers`) and VC-1 from [eai-vc](https://github.com/facebookresearch/eai-vc). DINOv2/v3 weights are downloaded from Hugging Face on first use. For headless rendering set `MUJOCO_GL=egl` (the scripts do this by default).
 
 ## 📦 Data
 
-Demonstrations should be stored in the **ManiSkill h5py format** with RGB (and optionally depth/segmentation) observations. Update `demo_path` in the config files to point to your dataset.
-
-Example layout:
-
-```
-demos/
-└── StackCube-v1/
-    └── motionplanning/
-        └── trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
-```
-
-Segmentation masks are used during GAP pre-training but are **not required** for downstream policy training.
-
-## Shared architecture
-
-Vision encoder + diffusion policy architecture is defined once in  
-`gap/configs/shared_architecture.yaml` and merged into:
-
-- `maniskill/configs/conf_pretrain.yaml`
-- `robomimic/configs/conf_pretrain_lift.yaml`
-- `maniskill/configs/conf_train.yaml`
-
-Benchmark yaml files only contain dataset paths, object IDs, and run hyperparameters (batch size, iters, wandb). Change architecture in one place.
-
-## 🧭 GAP Pre-training
-
-GAP pre-trains only the spatial adapter on segmentation-supervised keypoint losses. No action labels, no Hydra.
-
-Shared code lives in `gap/` (loss, encoder builder, trainer). Each benchmark has a thin `pretrain.py` + yaml config.
-
-### ManiSkill
-
-```bash
-cd maniskill
-conda activate gap   # see environment.yml
-bash scripts/pretrain.sh --demo-path /path/to/demos/trajectory.rgb+segmentation+depth....h5
-```
-
-Or directly:
-
-```bash
-python maniskill/pretrain.py --config configs/conf_pretrain.yaml --demo-path /path/to/demos.h5
-```
-
-Checkpoint: `runs/maniskill_pretrain/checkpoints/pretrain_final.pt`
-
-**Downstream StackCube training** (default config matches historical VC1 GAP runs):
-
-```bash
-cd maniskill
-bash scripts/train.sh \
-  --demo_path /path/to/StackCube-v1/demos.h5 \
-  --pretrained_vision_encoder_path runs/maniskill_pretrain/checkpoints/pretrain_final.pt
-```
-
-Default settings in `configs/conf_train.yaml`: StackCube-v1, 50 demos, seed 7, VC1, spatial softmax v2, lr 0.001, frozen backbone.
-
-### RoboMimic (Lift cube)
+**RoboMimic** (GAP proxy data + downstream tasks):
 
 ```bash
 cd robomimic
-bash scripts/pretrain.sh --dataset-path data/robomimic/datasets/lift/ph/image_seg.hdf5
+bash scripts/prepare_data.sh      # -> data/robomimic/datasets/<task>/ph/{image_seg,image}.hdf5
 ```
 
-Or directly:
+This downloads the official v1.5 demos, renders RGB + per-element segmentation for the first 100 Lift demos (`lift/ph/image_seg.hdf5`, used only for GAP pre-training), and renders RGB image datasets for Can, Square (84×84) and Tool Hang (240×240).
 
-```bash
-python robomimic/pretrain.py --config configs/conf_pretrain_lift.yaml
-```
-
-Checkpoint: `runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt`
-
-Metrics and keypoint visualizations are logged to **Weights & Biases** when `track: true` in the config (or pass `--track`). Scalars use the `pretrain/*` prefix (loss, center, spread, diversity, rigid); images include `keypoints` and `spatial_softmax_viz`.
-
-The legacy Hydra-based RoboMimic pretrain (`train.py --config-name=train_mask_image_pretraining_dino`) is deprecated; use `pretrain.py` instead.
-
-### RoboMimic downstream BC (Square + DINO GAP)
-
-After RoboMimic GAP pretrain, train diffusion policy on Square:
-
-```bash
-cd robomimic
-bash scripts/train_square_dino.sh \
-  DATASET_PATH=/path/to/square/ph/image.hdf5 \
-  GAP_CKPT=runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt
-```
-
-Or with Hydra directly:
-
-```bash
-cd robomimic
-python train.py --config-name=train_diffusion_unet_image_square_vc1_gap \
-  task.dataset_path=/path/to/square/ph/image.hdf5 \
-  training.pretrained_obs_encoder_checkpoint=runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt
-```
-
-Config: `diffusion_policy/config/train_diffusion_unet_image_square_vc1_gap.yaml`  
-Uses shared VC1 architecture from `gap/configs/shared_architecture.yaml`.
-
-## 🚀 Downstream Policy Training
-
-After GAP pre-training, train a Diffusion Policy on your target task with the frozen backbone and GAP-regularized adapter:
+**ManiSkill** (StackCube):
 
 ```bash
 cd maniskill
-bash scripts/train.sh \
-  --demo_path /path/to/demos/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5 \
-  --pretrained_vision_encoder_path runs/maniskill_pretrain/checkpoints/pretrain_final.pt
+bash scripts/prepare_data.sh      # -> data/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
 ```
 
-Or override individual settings:
+Segmentation masks are only used for GAP pre-training; downstream policies see RGB only.
+
+## 🧭 Usage
+
+All settings that define the method live in `gap/configs/shared_architecture.yaml` (encoder + GAP loss) and are merged into every benchmark config.
+
+### 1. GAP pre-training (Lift proxy task, action-free)
 
 ```bash
-python train.py \
-  --config configs/conf_train.yaml \
-  --env_id StackCube-v1 \
-  --demo_path /path/to/demos/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5 \
-  --num_demos 50 \
-  --vision_model vc1 \
-  --spatial_softmax_version v2 \
-  --pretrained_encoder \
-  --freeze_backbone \
-  --pretrained_vision_encoder_path runs/<pretrain_run>/checkpoints/pretrain_final.pt
+cd robomimic
+bash scripts/pretrain.sh          # add --track to log to Weights & Biases
 ```
 
-Key settings in `configs/conf_train.yaml`:
+Trains only the spatial adapter (frozen VC-1) for 10k steps on 100 Lift trajectories using the simulator segmentation masks. Output: `robomimic/runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt`. This single checkpoint initializes the encoder for **all** downstream tasks. Keypoint overlays are written to `runs/.../vis_keypoints/`.
 
-| Argument | Description |
-|----------|-------------|
-| `num_demos` | Number of expert demonstrations (15–50 for few-shot) |
-| `spatial_softmax_strategy` | Pooling strategy: `vanilla` or `afa` |
-| `spatial_softmax_version` | Adapter version (`v1` or `v2`) |
-| `num_keypoints` | Number of spatial keypoints |
-| `fusion_mode` | Multi-camera fusion: `early` or `late` |
-| `freeze_adapters` | Freeze GAP adapter, train only the policy head |
+### 2. Downstream: RoboMimic (Can, Square, Tool Hang)
 
-Evaluation runs automatically during training. Results are logged to TensorBoard and optionally Weights & Biases.
+```bash
+cd robomimic
+bash scripts/train.sh square 50 0          # <task: can|square|tool_hang> <num_demos> <seed> [hydra overrides]
+```
+
+Config: `robomimic/diffusion_policy/config/train_diffusion_unet_image_vc1_gap.yaml` (Diffusion Policy U-Net, 1000 epochs, batch 512, lr 1e-4). The metric is `test/mean_score` (success rate over 100 rollouts, evaluated every 200 epochs). A trained checkpoint can be re-evaluated with:
+
+```bash
+python eval.py -c <run_dir>/checkpoints/latest.ckpt -o <out_dir>
+```
+
+### 3. Downstream: ManiSkill (StackCube)
+
+```bash
+cd maniskill
+bash scripts/train.sh --num_demos 50 --seed 7
+```
+
+Config: `maniskill/configs/conf_train.yaml` (50k iterations, batch 256, lr 1e-3, U-Net dims [64, 128, 256]). By default it loads the RoboMimic Lift GAP checkpoint from step 1. The reported metric is `eval/success_once` over 100 evaluation episodes (logged to TensorBoard, and to W&B with `track: true`).
+
+The evaluation task is **StackCube-e** (`maniskill/env/stack_cube_e.py`): StackCube-v1 without random z-rotation of the cubes. Policies are trained on the official StackCube-v1 motion-planning demonstrations.
+
+A ManiSkill-only pre-training (paper ablation) is available with `bash scripts/pretrain.sh` and `configs/conf_pretrain.yaml`.
+
+## 📐 Paper settings
+
+| | Setting |
+|---|---|
+| Backbone | VC-1 ViT-B, frozen (`vision_model: vc1`; `dino_v2`, `dino_v2_s`, `lerobot_resnet18`, … also supported) |
+| Adapter | per-camera 3×3 conv → 1×1 conv → spatial softmax, K = 16 keypoints per view, 2 views |
+| GAP loss | λ_c = 0.3 (centroid), λ_s = 0.5 (spread, σ_target = 0.8·√(A/π)), λ_d = 2.0 (diversity, δ_min = 0.15) |
+| Proxy pre-training | RoboMimic Lift, 100 demos, 10k steps, batch 64, lr 1e-4 (cosine) |
+| Entity groups (Lift) | robosuite element IDs `[71, 73, 76, 85]`, 4 keypoints each |
+| Demo budgets | 15 / 20 / 30 / 50 demonstrations, 3 seeds |
+
+Notes:
+
+- The repository also contains an optional temporal-rigidity loss (`use_rigid_loss`). It is **disabled** and was not part of the paper's method.
+- Segmentation IDs depend on the robosuite version. The Lift IDs above are for robosuite 1.5.1; run `python scripts/generate_seg_dataset.py ... --print-ids` to inspect them.
+- The released RoboMimic stack targets robosuite 1.5.1 / robomimic v0.5.0 (the version the Lift proxy data was generated with). Matching the exact simulator version used for every downstream number in the paper will be confirmed with the reproduction scripts (see *Coming soon*).
 
 ## 🏗️ Repository Structure
 
 ```
 GAP/
-├── gap/                    # Shared GAP core (loss, encoder, trainer, datasets)
-├── maniskill/              # ManiSkill benchmark (pretrain + policy training)
-│   ├── pretrain.py
-│   ├── train.py
-│   └── configs/
-├── robomimic/              # RoboMimic benchmark
-│   ├── pretrain.py
-│   └── configs/
+├── setup_env.sh / environment.yml   # one environment for both benchmarks
+├── gap/                             # shared GAP core
+│   ├── configs/shared_architecture.yaml   # encoder + GAP loss (paper settings)
+│   ├── loss.py                      # L_center, L_spread, L_div
+│   ├── encoder.py                   # frozen VFM + spatial adapter + spatial softmax
+│   ├── trainer.py                   # action-free GAP pre-training loop
+│   └── datasets/                    # RGB + segmentation loaders (RoboMimic, ManiSkill)
+├── robomimic/
+│   ├── pretrain.py                  # GAP pre-training entry point
+│   ├── train.py / eval.py           # Diffusion Policy training / evaluation (Hydra)
+│   ├── configs/conf_pretrain_lift.yaml
+│   ├── scripts/                     # prepare_data.sh, pretrain.sh, train.sh, generate_seg_dataset.py
+│   └── diffusion_policy/            # Diffusion Policy code base + GAP encoder integration
+├── maniskill/
+│   ├── pretrain.py / train.py
+│   ├── configs/                     # conf_pretrain.yaml, conf_train.yaml
+│   ├── env/stack_cube_e.py          # StackCube-e task
+│   ├── scripts/                     # prepare_data.sh, pretrain.sh, train.sh
+│   └── diffusion_policy/            # policy, backbones, adapters
 └── media/
 ```
 

@@ -16,7 +16,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from gap.config_loader import load_merged_config
 from gap.datasets.maniskill import ManiSkillPretrainDataset
-from gap.trainer import GAPPretrainConfig, GAPPretrainer
+from gap.trainer import GAPPretrainConfig, GAPPretrainer, apply_loss_overrides
 
 
 @dataclass
@@ -46,7 +46,7 @@ def _build_cfg_from_yaml(yaml_cfg: dict, args) -> GAPPretrainConfig:
         vision_model=yaml_cfg.get("vision_model", "vc1"),
         num_keypoints=yaml_cfg.get("num_keypoints", 16),
         spatial_softmax_strategy=yaml_cfg.get("spatial_softmax_strategy", "vanilla"),
-        total_iters=yaml_cfg.get("warmup_iters", yaml_cfg.get("total_iters", 50000)),
+        total_iters=yaml_cfg.get("total_iters", 10000),
         batch_size=yaml_cfg.get("batch_size", 128),
         lr=yaml_cfg.get("lr", 1e-4),
         output_dir=yaml_cfg.get("output_dir", "runs/maniskill_pretrain"),
@@ -67,6 +67,7 @@ def _build_cfg_from_yaml(yaml_cfg: dict, args) -> GAPPretrainConfig:
         fusion_mode=yaml_cfg.get("fusion_mode", "late"),
         temperature=yaml_cfg.get("temperature", 1.0),
     )
+    apply_loss_overrides(cfg, yaml_cfg)
     if args.output_dir is not None:
         cfg.output_dir = args.output_dir
     if args.vision_model is not None:
@@ -100,6 +101,7 @@ def main():
         num_demos=num_demos,
         seed=cfg.seed,
         train=True,
+        val_ratio=yaml_cfg.get("val_ratio", 0.0),
         num_cameras=cfg.num_cameras,
     )
     val_ds = ManiSkillPretrainDataset(
@@ -108,6 +110,7 @@ def main():
         num_demos=num_demos,
         seed=cfg.seed,
         train=False,
+        val_ratio=yaml_cfg.get("val_ratio", 0.0),
         num_cameras=cfg.num_cameras,
     )
 
@@ -131,7 +134,7 @@ def main():
     print(f"GAP ManiSkill pretrain | env={env_tag} demo={demo_path}")
     print(f"  vision={cfg.vision_model} keypoints={cfg.num_keypoints} iters={cfg.total_iters}")
     trainer = GAPPretrainer(cfg)
-    trainer.train(train_loader, val_loader)
+    trainer.train(train_loader, val_loader if len(val_ds) > 0 else None)
 
 
 if __name__ == "__main__":

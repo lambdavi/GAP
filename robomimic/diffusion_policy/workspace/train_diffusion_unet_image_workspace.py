@@ -92,7 +92,10 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
             # GAP shared pretrain checkpoint (gap/trainer.py)
             print("Detected GAP pretrain checkpoint format")
             ve_sd = payload['visual_encoder']
-            if hasattr(self.model.obs_encoder, 'key_model_map') and 'rgb' in self.model.obs_encoder.key_model_map:
+            if hasattr(self.model.obs_encoder, 'rgb_model'):
+                # Multi-view GAP encoder (MultiViewWrapperAdvSplit) shared across RGB cameras
+                encoder_state_dict = {f"rgb_model.{k}": v for k, v in ve_sd.items()}
+            elif hasattr(self.model.obs_encoder, 'key_model_map') and 'rgb' in self.model.obs_encoder.key_model_map:
                 encoder_state_dict = {f"key_model_map.rgb.{k}": v for k, v in ve_sd.items()}
             else:
                 encoder_state_dict = ve_sd
@@ -268,6 +271,17 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         # Load into model
         missing, unexpected = self.model.obs_encoder.load_state_dict(filtered_state_dict, strict=False)
         print(f"Loaded pretrained encoder into model. \nMissing keys: {missing} \nUnexpected keys: {unexpected}")
+
+        if 'visual_encoder' in payload:
+            # A GAP checkpoint must initialize every adapter weight; never skip silently.
+            missing_adapter = [k for k in missing if 'backbone' not in k and k != '_dummy_variable']
+            if size_mismatches or missing_adapter or unexpected:
+                raise RuntimeError(
+                    "GAP checkpoint does not match the obs encoder. "
+                    f"Size mismatches: {size_mismatches[:5]}; missing adapter keys: {missing_adapter[:5]}; "
+                    f"unexpected keys: {list(unexpected)[:5]}. Check that rgb_model (backbone, num keypoints, "
+                    "fusion) matches the GAP pre-training config."
+                )
         
         # Load into EMA model if it exists
         if self.ema_model is not None:
@@ -386,8 +400,7 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
 
             plt.tight_layout()
             fig.canvas.draw()
-            img_data = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-            img_data = img_data.reshape(fig.canvas.get_width_height()[::-1] + (3,))
+            img_data = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
             plt.close(fig)
             return {'keypoints': img_data}
 

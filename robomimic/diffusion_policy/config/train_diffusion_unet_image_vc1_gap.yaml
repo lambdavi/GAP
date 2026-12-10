@@ -1,9 +1,12 @@
-# RoboMimic Square BC with DINO GAP encoder (matches gap/ + robomimic/pretrain.py).
+# RoboMimic diffusion policy with a GAP-initialized VC-1 encoder (paper arXiv 2605.15836).
+# Task: override with task=can_image | square_image | tool_hang_image (default: square).
+# Demos: override max_train_episodes (paper: 15 / 20 / 30 / 50).
+# The rgb_model must match the GAP pre-training encoder (gap/configs/shared_architecture.yaml).
 defaults:
   - _self_
   - task: square_image
 
-name: train_diffusion_unet_image_square_vc1_gap
+name: train_diffusion_unet_image_vc1_gap
 _target_: diffusion_policy.workspace.train_diffusion_unet_image_workspace.TrainDiffusionUnetImageWorkspace
 
 task_name: ${task.name}
@@ -18,7 +21,7 @@ dataset_obs_steps: ${n_obs_steps}
 past_action_visible: False
 keypoint_visible_rate: 1.0
 obs_as_global_cond: True
-max_train_episodes: 100
+max_train_episodes: 50
 
 policy:
   _target_: diffusion_policy.policy.diffusion_unet_image_policy.DiffusionUnetImagePolicy
@@ -114,7 +117,7 @@ training:
   use_ema: True
   freeze_encoder: False
   # GAP pretrain checkpoint from robomimic/pretrain.py (visual_encoder state dict)
-  pretrained_obs_encoder_checkpoint: runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt
+  pretrained_obs_encoder_checkpoint: ${hydra:runtime.cwd}/runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt
   rollout_every: 200
   checkpoint_every: 50
   val_every: 50
@@ -130,7 +133,7 @@ logging:
   name: ${now:%Y.%m.%d-%H.%M.%S}_${name}_${task_name}_seed${training.seed}
   tags: ["${name}", "${task_name}", "${exp_name}", "vc1", "gap"]
   id: null
-  group: square_vc1_gap_100
+  group: ${task_name}_vc1_gap_${max_train_episodes}
 
 checkpoint:
   topk:

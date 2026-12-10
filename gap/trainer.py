@@ -71,7 +71,7 @@ class GAPPretrainConfig:
     kp_object_ids: List[int] = field(default_factory=lambda: [71, 73, 76, 85])
     kp_per_object: List[int] = field(default_factory=lambda: [4, 4, 4, 4])
     # encoder
-    vision_model: str = "dino_v2"
+    vision_model: str = "vc1"
     num_keypoints: int = 16
     spatial_softmax_strategy: str = "vanilla"
     fusion_mode: str = "late"
@@ -80,7 +80,7 @@ class GAPPretrainConfig:
     vit_upsample_first: bool = True
     post_adapter_layer_norm: bool = False
     # optimization
-    total_iters: int = 50_000
+    total_iters: int = 10_000
     batch_size: int = 64
     lr: float = 1e-4
     weight_decay: float = 1e-6
@@ -97,11 +97,39 @@ class GAPPretrainConfig:
     wandb_project: str = "gap_pretrain"
     wandb_entity: Optional[str] = None
     wandb_tags: List[str] = field(default_factory=list)
-    # loss toggles
+    # loss (paper defaults: lambda_c=0.3, lambda_s=0.5, lambda_d=2.0, delta_min=0.15)
     use_center_loss: bool = True
     use_spread_loss: bool = True
     use_diversity_loss: bool = True
-    use_rigid_loss: bool = True
+    use_rigid_loss: bool = False
+    center_weight: float = 0.3
+    spread_weight: float = 0.5
+    diversity_weight: float = 2.0
+    rigid_weight: float = 2.0
+    diversity_margin: float = 0.15
+    spread_scale: float = 0.8
+
+
+LOSS_KEYS = (
+    "use_center_loss",
+    "use_spread_loss",
+    "use_diversity_loss",
+    "use_rigid_loss",
+    "center_weight",
+    "spread_weight",
+    "diversity_weight",
+    "rigid_weight",
+    "diversity_margin",
+    "spread_scale",
+)
+
+
+def apply_loss_overrides(cfg: "GAPPretrainConfig", yaml_cfg: dict) -> "GAPPretrainConfig":
+    """Copy GAP loss settings present in a (merged) yaml config onto cfg."""
+    for key in LOSS_KEYS:
+        if key in yaml_cfg:
+            setattr(cfg, key, yaml_cfg[key])
+    return cfg
 
 
 def build_id_to_kp_group(kp_object_ids: List[int], kp_per_object: List[int]) -> Dict[int, List[int]]:
@@ -148,6 +176,12 @@ class GAPPretrainer:
             use_spread_loss=cfg.use_spread_loss,
             use_diversity_loss=cfg.use_diversity_loss,
             use_rigid_loss=cfg.use_rigid_loss,
+            center_weight=cfg.center_weight,
+            spread_weight=cfg.spread_weight,
+            diversity_weight=cfg.diversity_weight,
+            rigid_weight=cfg.rigid_weight,
+            diversity_margin=cfg.diversity_margin,
+            spread_scale=cfg.spread_scale,
         )
         self.optimizer = torch.optim.AdamW(
             filter(lambda p: p.requires_grad, self.encoder.parameters()),

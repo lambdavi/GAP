@@ -2,6 +2,7 @@ import numpy as np
 import copy
 
 import h5py
+import diffusion_policy.common.mujoco_py_compat  # noqa: F401  (must precede robomimic imports)
 import robomimic.utils.obs_utils as ObsUtils
 import robomimic.utils.file_utils as FileUtils
 import robomimic.utils.env_utils as EnvUtils

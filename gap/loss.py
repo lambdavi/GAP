@@ -1,4 +1,13 @@
-"""GAP geometric losses (centroid, spread, diversity, rigidity)."""
+"""GAP geometric losses.
+
+Paper (arXiv 2605.15836, Sec. 3):
+    L_GAP = lambda_c * L_center + lambda_s * L_spread + lambda_d * L_div
+with lambda_c = 0.3, lambda_s = 0.5, lambda_d = 2.0 and delta_min = 0.15
+(normalized image coordinates in [-1, 1]).
+
+An optional temporal rigidity term (L_rigid) is kept for experimentation but is
+disabled by default and was not used for the paper results.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +19,7 @@ import torch.nn.functional as F
 
 
 class GAPLoss(nn.Module):
-    """Original GAP losses used in the paper (no MAE, no visibility head)."""
+    """GAP push-pull geometric loss applied per entity keypoint subset and camera."""
 
     def __init__(
         self,
@@ -19,11 +28,13 @@ class GAPLoss(nn.Module):
         use_center_loss: bool = True,
         use_spread_loss: bool = True,
         use_diversity_loss: bool = True,
-        use_rigid_loss: bool = True,
+        use_rigid_loss: bool = False,
         center_weight: float = 0.3,
         spread_weight: float = 0.5,
         diversity_weight: float = 2.0,
         rigid_weight: float = 2.0,
+        diversity_margin: float = 0.15,
+        spread_scale: float = 0.8,
     ):
         super().__init__()
         self.num_cams = num_cameras
@@ -36,6 +47,8 @@ class GAPLoss(nn.Module):
         self.spread_weight = spread_weight
         self.diversity_weight = diversity_weight
         self.rigid_weight = rigid_weight
+        self.diversity_margin = diversity_margin
+        self.spread_scale = spread_scale
 
     def forward(
         self,
@@ -94,15 +107,15 @@ class GAPLoss(nn.Module):
                 target_cent = torch.stack(
                     [(cent_x / (w - 1)) * 2 - 1, (cent_y / (h - 1)) * 2 - 1], dim=-1
                 )
-                target_std = torch.sqrt(mass / 3.14159) / w * 2.0 * 0.8
+                # sigma_target = spread_scale * sqrt(A / pi), converted to [-1, 1] coords
+                target_std = torch.sqrt(mass / torch.pi) / w * 2.0 * self.spread_scale
 
                 pred_cent = cam_kps.mean(dim=2)
                 pred_std = (cam_kps - pred_cent.unsqueeze(2)).norm(dim=-1).mean(dim=2)
 
                 if self.use_center_loss:
-                    center_loss = F.mse_loss(pred_cent, target_cent, reduction="none").mean(
-                        dim=-1
-                    )
+                    # ||p_bar - c||^2 (squared L2 over x, y), as in the paper
+                    center_loss = ((pred_cent - target_cent) ** 2).sum(dim=-1)
                     total_center += (center_loss * is_visible).sum()
 
                 if self.use_spread_loss:
@@ -116,7 +129,7 @@ class GAPLoss(nn.Module):
                     eye = 1.0 - torch.eye(n_kps, device=keypoints.device).unsqueeze(0).unsqueeze(0)
                     pairwise = pairwise * eye + (1 - eye) * 999
                     min_dists, _ = pairwise.min(dim=-1)
-                    violation = F.relu(0.05 - min_dists) ** 2
+                    violation = F.relu(self.diversity_margin - min_dists) ** 2
                     total_diversity += (violation.mean(dim=-1) * is_visible).sum()
 
                 valid_items += is_visible.sum()

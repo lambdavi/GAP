@@ -1,5 +1,6 @@
-# ManiSkill GAP pretrain — dataset & run settings only.
-# Architecture: gap/configs/shared_architecture.yaml (merged at load time)
+# OPTIONAL: GAP pre-training on ManiSkill data (ablation "Same Table", paper Sec. 4.4).
+# The main paper results use the RoboMimic Lift checkpoint (robomimic/configs/conf_pretrain_lift.yaml).
+# Architecture + loss: gap/configs/shared_architecture.yaml (merged at load time).
 
 seed: 1
 track: true
@@ -7,21 +8,23 @@ wandb_project_name: gap_maniskill_pretrain
 wandb_entity: null
 wandb_tags: [maniskill, gap, pretrain]
 
-# --- ManiSkill dataset ---
+# --- ManiSkill dataset (rgb+segmentation, see maniskill/scripts/prepare_data.sh) ---
 env_id: StackCube-v1
-demo_path: /mnt/beegfs-compat/dbuoso/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
-num_demos: null
+demo_path: data/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+num_demos: 100
+val_ratio: 0.0
 demo_type: motionplanning
 
-# GAP object groups (StackCube / ManiSkill IDs)
+# GAP entity groups: ManiSkill per-actor segmentation IDs for this scene and the
+# number of keypoints per group (must sum to num_keypoints). IDs depend on the task.
 kp_object_ids: [10, 12, 13, 18, 19, 20]
 kp_per_object: [3, 2, 2, 3, 3, 3]
 
-# --- Pretrain optimization ---
-total_iters: 50000
+# --- Optimization ---
+total_iters: 10000
 batch_size: 128
 lr: 0.0001
 output_dir: runs/maniskill_pretrain
 log_freq: 1000
-save_freq: 10000
+save_freq: 5000
 additional_viz_freq: 5000

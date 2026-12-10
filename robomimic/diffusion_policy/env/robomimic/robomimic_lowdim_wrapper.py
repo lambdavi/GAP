@@ -2,6 +2,7 @@ from typing import List, Dict, Optional
 import numpy as np
 import gym
 from gym.spaces import Box
+import diffusion_policy.common.mujoco_py_compat  # noqa: F401  (must precede robomimic imports)
 from robomimic.envs.env_robosuite import EnvRobosuite
 
 class RobomimicLowdimWrapper(gym.Env):
