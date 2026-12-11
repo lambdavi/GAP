@@ -105,8 +105,8 @@ class Args:
     """total timesteps of the experiment"""
     batch_size: int = 256
     """the batch size of sample from the replay memory"""
-    include_velocity: bool = True
-    """if toggled, include velocity observations"""
+    include_velocity: bool = False
+    """if toggled, include joint velocities (qvel) in the state (paper: off, state = qpos + tcp pose)"""
     # Diffusion Policy specific arguments
     lr: float = 1e-4
     """the learning rate of the diffusion policy"""
@@ -225,7 +225,9 @@ class Args:
     vc1_interpolation: bool = False
     pretrain_loss: str = "gap_loss"
     vit_normalization: str = "imagenet"
-    """ imagenet or avg"""
+    """(unused) ViT backbones always apply ImageNet normalization internally."""
+    vit_input_size: int = 224
+    """ViT backbones (VC-1, DINO) resize every frame to vit_input_size x vit_input_size (native 224)."""
     vit_upsample_first: bool = True
     """if toggled, upsample the feature map before applying spatial softmax. This is important for ViT backbones where the feature map is very small (e.g., 8x8) and we want more keypoints."""
     use_post_adapter: bool = False
@@ -670,8 +672,9 @@ class Agent(nn.Module):
                 model_version="v2" if "v2" in args.vision_model else "v3",
                 size="small" if args.vision_model.endswith("_s") else "base",
                 patch_size=14,
-                normalize_input=False,
+                normalize_input=True,
                 upsample_first=args.vit_upsample_first,
+                input_size=args.vit_input_size,
             )
             feature_dim = self.backbone.dino_dim
             if args.gradient_checkpointing and hasattr(self.backbone.backbone, 'gradient_checkpointing_enable'):
@@ -688,8 +691,9 @@ class Agent(nn.Module):
                 in_channels=backbone_in,
                 model_version="vc1_vitl" if "large" in args.vision_model else "vc1_vitb",
                 patch_size=16,
-                normalize_input=False,
+                normalize_input=True,
                 upsample_first=args.vit_upsample_first,
+                input_size=args.vit_input_size,
             )
             feature_dim = self.backbone.vc1_dim
             if args.gradient_checkpointing and hasattr(self.backbone.backbone, 'set_grad_checkpointing'):
@@ -1081,46 +1085,10 @@ class Agent(nn.Module):
     
             rgb = rgb.reshape(B, args.obs_horizon, num_cams, 3, 128, 128)
             
-            # 2. Resolution Processing for Foundation Models
-            # CRITICAL: DINO uses 126x126, VC1 uses 128x128 - NO upscaling to 224x224!
-            if "dino" in args.vision_model:
-                # DINO ViT Resolution Fix: 126x126 (divisible by patch_size=14)
-                # Prevents 10x memory inflation from upscaling to 224x224
-                
-                if "v2" in args.vision_model:
-                    rgb_flat = rgb.reshape(-1, 3, 128, 128)
-                    rgb_resized = F.interpolate(
-                        rgb_flat, 
-                        size=(126, 126), 
-                        mode='bicubic', 
-                        align_corners=False
-                    )
-                else:
-                    rgb_resized = rgb
-                
-                # DINOv2 expects ImageNet normalization
-                rgb_01 = rgb_resized / 255.0
-                if args.vit_normalization == "imagenet":
-                    mean = torch.tensor([0.485, 0.456, 0.406], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.229, 0.224, 0.225], device=rgb.device).view(1, 3, 1, 1)
-                else:
-                    mean = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                rgb_final = (rgb_01 - mean) / std
-                # Restore original sequence dimensions
-                if "v2" in args.vision_model:
-                    rgb_final = rgb_final.view(B, args.obs_horizon, num_cams, 3, 126, 126)
-            elif "vc1" in args.vision_model:
-                # VC1: Keep native 128x128 (128/16 = 8x8 patch grid) - NO RESIZING
-                rgb_01 = rgb / 255.0
-                if args.vit_normalization == "imagenet":
-                    mean = torch.tensor([0.485, 0.456, 0.406], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.229, 0.224, 0.225], device=rgb.device).view(1, 3, 1, 1)
-                else:
-                    mean = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                rgb_final = (rgb_01 - mean) / std
-                
+            # 2. ViT foundation models (VC-1 / DINO): pass RGB in [0, 1]; the backbone resizes to
+            #    vit_input_size (224, native resolution) and applies ImageNet normalization.
+            if "dino" in args.vision_model or "vc1" in args.vision_model:
+                rgb_final = rgb / 255.0
             elif args.pretrain_model == "r3m":
                 # R3M: Keep native 128x128 with no normalization
                 rgb_final = rgb / 255.0

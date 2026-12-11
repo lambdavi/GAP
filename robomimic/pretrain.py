@@ -63,6 +63,7 @@ def _build_cfg_from_yaml(yaml_cfg: dict, args) -> GAPPretrainConfig:
         separate_camera_weights=yaml_cfg.get("separate_camera_weights", True),
         fusion_mode=yaml_cfg.get("fusion_mode", "late"),
         vit_upsample_first=yaml_cfg.get("vit_upsample_first", True),
+        vit_input_size=yaml_cfg.get("vit_input_size", 224),
         post_adapter_layer_norm=yaml_cfg.get("post_adapter_layer_norm", False),
         temperature=yaml_cfg.get("temperature", 1.0),
     )

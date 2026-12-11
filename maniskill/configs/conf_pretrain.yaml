@@ -9,8 +9,8 @@ wandb_entity: null
 wandb_tags: [maniskill, gap, pretrain]
 
 # --- ManiSkill dataset (rgb+segmentation, see maniskill/scripts/prepare_data.sh) ---
-env_id: StackCube-v1
-demo_path: data/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+env_id: StackCube-e
+demo_path: data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
 num_demos: 100
 val_ratio: 0.0
 demo_type: motionplanning

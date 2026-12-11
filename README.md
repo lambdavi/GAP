@@ -71,8 +71,10 @@ This downloads the official v1.5 demos, renders RGB + per-element segmentation f
 
 ```bash
 cd maniskill
-bash scripts/prepare_data.sh      # -> data/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+bash scripts/prepare_data.sh      # -> data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
 ```
+
+This generates ~1000 StackCube-e demonstrations with ManiSkill's motion-planning solver (a few minutes on CPU) and replays them with RGB + segmentation + depth observations and the `pd_ee_delta_pos` controller (~17 GB). Do not use the official StackCube-v1 demos: their cubes have random yaw, which does not match the StackCube-e evaluation distribution.
 
 Segmentation masks are only used for GAP pre-training; downstream policies see RGB only.
 
@@ -111,7 +113,7 @@ bash scripts/train.sh --num_demos 50 --seed 7
 
 Config: `maniskill/configs/conf_train.yaml` (50k iterations, batch 256, lr 1e-3, U-Net dims [64, 128, 256]). By default it loads the RoboMimic Lift GAP checkpoint from step 1. The reported metric is `eval/success_once` over 100 evaluation episodes (logged to TensorBoard, and to W&B with `track: true`).
 
-The evaluation task is **StackCube-e** (`maniskill/env/stack_cube_e.py`): StackCube-v1 without random z-rotation of the cubes. Policies are trained on the official StackCube-v1 motion-planning demonstrations.
+The task is **StackCube-e** (`maniskill/env/stack_cube_e.py`): StackCube-v1 with the cube z-rotation locked and cubes spawned in a fixed region. Demonstrations are generated in StackCube-e itself (see *Data*). The policy state is joint positions + TCP pose (`include_velocity: false`).
 
 A ManiSkill-only pre-training (paper ablation) is available with `bash scripts/pretrain.sh` and `configs/conf_pretrain.yaml`.
 
@@ -120,6 +122,7 @@ A ManiSkill-only pre-training (paper ablation) is available with `bash scripts/p
 | | Setting |
 |---|---|
 | Backbone | VC-1 ViT-B, frozen (`vision_model: vc1`; `dino_v2`, `dino_v2_s`, `lerobot_resnet18`, … also supported) |
+| Input resolution | frames resized to 224×224 and ImageNet-normalized inside the ViT backbone (`vit_input_size`) |
 | Adapter | per-camera 3×3 conv → 1×1 conv → spatial softmax, K = 16 keypoints per view, 2 views |
 | GAP loss | λ_c = 0.3 (centroid), λ_s = 0.5 (spread, σ_target = 0.8·√(A/π)), λ_d = 2.0 (diversity, δ_min = 0.15) |
 | Proxy pre-training | RoboMimic Lift, 100 demos, 10k steps, batch 64, lr 1e-4 (cosine) |
@@ -153,7 +156,7 @@ GAP/
 │   ├── pretrain.py / train.py
 │   ├── configs/                     # conf_pretrain.yaml, conf_train.yaml
 │   ├── env/stack_cube_e.py          # StackCube-e task
-│   ├── scripts/                     # prepare_data.sh, pretrain.sh, train.sh
+│   ├── scripts/                     # prepare_data.sh, generate_demos.py, replay_demos.py, pretrain.sh, train.sh
 │   └── diffusion_policy/            # policy, backbones, adapters
 └── media/
 ```

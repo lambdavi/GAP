@@ -78,6 +78,7 @@ class GAPPretrainConfig:
     separate_camera_weights: bool = True
     temperature: float = 1.0
     vit_upsample_first: bool = True
+    vit_input_size: int = 224
     post_adapter_layer_norm: bool = False
     # optimization
     total_iters: int = 10_000
@@ -142,14 +143,14 @@ def build_id_to_kp_group(kp_object_ids: List[int], kp_per_object: List[int]) -> 
 
 
 def normalize_rgb(rgb: torch.Tensor) -> torch.Tensor:
-    """Convert uint8/float RGB in [0,255] or [0,1] to [-1, 1]."""
-    if rgb.dtype == torch.uint8:
-        rgb = rgb.float() / 255.0
-    elif rgb.max() > 1.5:
-        rgb = rgb.float() / 255.0
-    else:
-        rgb = rgb.float()
-    return rgb * 2.0 - 1.0
+    """Convert uint8/float RGB in [0,255] or [0,1] to float [0, 1].
+
+    Resizing to the ViT input size and ImageNet normalization happen inside the backbone,
+    exactly as in downstream policy training.
+    """
+    if rgb.dtype == torch.uint8 or rgb.max() > 1.5:
+        return rgb.float() / 255.0
+    return rgb.float()
 
 
 class GAPPretrainer:
@@ -165,6 +166,7 @@ class GAPPretrainer:
             spatial_softmax_strategy=cfg.spatial_softmax_strategy,
             temperature=cfg.temperature,
             vit_upsample_first=cfg.vit_upsample_first,
+            vit_input_size=cfg.vit_input_size,
             post_adapter_layer_norm=cfg.post_adapter_layer_norm,
         )
         self.encoder = build_gap_encoder(enc_cfg).to(self.device)

@@ -20,6 +20,7 @@ class EncoderConfig:
     target_map_size: int = 32
     freeze_backbone: bool = True
     vit_upsample_first: bool = True
+    vit_input_size: int = 224
     post_adapter_layer_norm: bool = False
 
 
@@ -52,7 +53,8 @@ def build_gap_encoder(cfg: EncoderConfig):
             in_channels=backbone_in,
             model_version="v2" if "v2" in cfg.vision_model else "v3",
             size="small" if cfg.vision_model.endswith("_s") else "base",
-            normalize_input=False,
+            normalize_input=True,
+            input_size=cfg.vit_input_size,
             upsample_first=cfg.vit_upsample_first,
             target_feature_map=cfg.target_map_size,
         )
@@ -63,7 +65,8 @@ def build_gap_encoder(cfg: EncoderConfig):
         backbone = VC1Backbone(
             in_channels=backbone_in,
             model_version="vc1_vitl" if "large" in cfg.vision_model else "vc1_vitb",
-            normalize_input=False,
+            normalize_input=True,
+            input_size=cfg.vit_input_size,
             upsample_first=cfg.vit_upsample_first,
             target_feature_map=cfg.target_map_size,
         )

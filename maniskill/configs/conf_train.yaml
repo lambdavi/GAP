@@ -9,14 +9,15 @@ wandb_tags: [stackcube, gap]
 wandb_group: null
 
 # --- ManiSkill task & dataset ---
-# StackCube-e (maniskill/env/stack_cube_e.py): StackCube-v1 without cube z-rotation randomization.
-# Demos are the official StackCube-v1 motion-planning demos replayed with rgb+segmentation.
+# StackCube-e (maniskill/env/stack_cube_e.py): StackCube-v1 with cube z-rotation locked and a fixed
+# spawn region. Demos are generated in StackCube-e by scripts/prepare_data.sh (motion planning).
 env_id: StackCube-e
 obs_mode: rgb
 control_mode: pd_ee_delta_pos
 max_episode_steps: 200
 active_seg: true
-demo_path: data/maniskill/demos/StackCube-v1/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+include_velocity: false   # state = qpos + tcp pose (no qvel)
+demo_path: data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
 num_demos: 50             # paper: 15 / 20 / 30 / 50
 demo_type: motionplanning
 val_ratio: 0.00
