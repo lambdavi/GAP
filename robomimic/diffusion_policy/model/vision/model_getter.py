@@ -133,6 +133,10 @@ def get_dino_branch_model(name, **kwargs):
     freeze_backbone = kwargs.pop("freeze_backbone", True)
     upsample_image_to_ideal_resolution = kwargs.pop("upsample_image_to_ideal_resolution", False)
     use_intermediate_layer = kwargs.pop("use_intermediate_layer", False)
+    # Preprocessing shared with GAP pre-training (gap/encoder.py): [-1, 1] -> [0, 1] -> vit_input_size (128) -> ImageNet.
+    normalize_input = kwargs.pop("normalize_input", True)
+    vit_input_size = kwargs.pop("vit_input_size", 128)
+    input_range = kwargs.pop("input_range", "symmetric")
     kwargs.pop("top_k_ratio", None)
     kwargs.pop("use_2d_positional_priors", None)
     kwargs.pop("use_transformer", None)
@@ -158,9 +162,11 @@ def get_dino_branch_model(name, **kwargs):
         size=size,
         upsample_first=vit_upsample_first,
         target_feature_map=target_map_size[0],
-        normalize_input=False,
+        normalize_input=normalize_input,
         upsample_image_to_ideal_resolution=upsample_image_to_ideal_resolution,
         use_intermediate_layer=use_intermediate_layer,
+        input_size=vit_input_size,
+        input_range=input_range,
     )
 
     if freeze_backbone:
@@ -219,7 +225,10 @@ def get_vc1_branch_model(name, **kwargs):
     last_act = kwargs.pop("last_act", False)
     use_layer_norm = kwargs.pop("use_layer_norm", False)
     freeze_backbone = kwargs.pop("freeze_backbone", True)
-    normalize_input = kwargs.pop("normalize_input", False)
+    # Preprocessing shared with GAP pre-training (gap/encoder.py): [-1, 1] -> [0, 1] -> vit_input_size (128) -> ImageNet.
+    normalize_input = kwargs.pop("normalize_input", True)
+    vit_input_size = kwargs.pop("vit_input_size", 128)
+    input_range = kwargs.pop("input_range", "symmetric")
     kwargs.pop("top_k_ratio", None)
     kwargs.pop("use_2d_positional_priors", None)
     kwargs.pop("use_transformer", None)
@@ -258,6 +267,8 @@ def get_vc1_branch_model(name, **kwargs):
         upsample_image_to_ideal_resolution=upsample_image_to_ideal_resolution,
         use_intermediate_layer=use_intermediate_layer,
         intermediate_layer_index=intermediate_layer_index,
+        input_size=vit_input_size,
+        input_range=input_range,
     )
 
     if freeze_backbone:

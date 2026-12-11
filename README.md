@@ -63,9 +63,10 @@ conda activate gap
 ```bash
 cd robomimic
 bash scripts/prepare_data.sh      # -> data/robomimic/datasets/<task>/ph/{image_seg,image}.hdf5
+                                  #    optional: [DATA_DIR] [TASKS...], e.g. data/robomimic/datasets can square
 ```
 
-This downloads the official v1.5 demos, renders RGB + per-element segmentation for the first 100 Lift demos (`lift/ph/image_seg.hdf5`, used only for GAP pre-training), and renders RGB image datasets for Can, Square (84×84) and Tool Hang (240×240).
+This downloads the official v1.5 Lift demos and renders RGB + per-element segmentation for the first 100 of them (`lift/ph/image_seg.hdf5`, used only for GAP pre-training). For the downstream tasks it downloads the [Diffusion Policy](https://diffusion-policy.cs.columbia.edu/) image datasets used in the paper, unchanged: Can (2.0 GB), Square (2.6 GB) and Tool Hang (66.5 GB). Only these files are fetched from the 85 GB release archive (`scripts/download_dp_datasets.py`).
 
 **ManiSkill** (StackCube):
 
@@ -96,6 +97,7 @@ Trains only the spatial adapter (frozen VC-1) for 10k steps on 100 Lift trajecto
 ```bash
 cd robomimic
 bash scripts/train.sh square 50 0          # <task: can|square|tool_hang> <num_demos> <seed> [hydra overrides]
+GAP_CKPT=none bash scripts/train.sh square 50 0   # baseline: same frozen VC-1, adapters not GAP-initialized
 ```
 
 Config: `robomimic/diffusion_policy/config/train_diffusion_unet_image_vc1_gap.yaml` (Diffusion Policy U-Net, 1000 epochs, batch 512, lr 1e-4). The metric is `test/mean_score` (success rate over 100 rollouts, evaluated every 200 epochs). A trained checkpoint can be re-evaluated with:
@@ -122,7 +124,7 @@ A ManiSkill-only pre-training (paper ablation) is available with `bash scripts/p
 | | Setting |
 |---|---|
 | Backbone | VC-1 ViT-B, frozen (`vision_model: vc1`; `dino_v2`, `dino_v2_s`, `lerobot_resnet18`, … also supported) |
-| Input resolution | frames resized to 224×224 and ImageNet-normalized inside the ViT backbone (`vit_input_size`) |
+| Input resolution | frames resized to 128×128 (paper setting; 126×126 for DINO patch 14) and ImageNet-normalized inside the ViT backbone (`vit_input_size`; native 224 also supported, the GAP checkpoint and policy must use the same value) |
 | Adapter | per-camera 3×3 conv → 1×1 conv → spatial softmax, K = 16 keypoints per view, 2 views |
 | GAP loss | λ_c = 0.3 (centroid), λ_s = 0.5 (spread, σ_target = 0.8·√(A/π)), λ_d = 2.0 (diversity, δ_min = 0.15) |
 | Proxy pre-training | RoboMimic Lift, 100 demos, 10k steps, batch 64, lr 1e-4 (cosine) |
@@ -133,7 +135,7 @@ Notes:
 
 - The repository also contains an optional temporal-rigidity loss (`use_rigid_loss`). It is **disabled** and was not part of the paper's method.
 - Segmentation IDs depend on the robosuite version. The Lift IDs above are for robosuite 1.5.1; run `python scripts/generate_seg_dataset.py ... --print-ids` to inspect them.
-- The released RoboMimic stack targets robosuite 1.5.1 / robomimic v0.5.0 (the version the Lift proxy data was generated with). Matching the exact simulator version used for every downstream number in the paper will be confirmed with the reproduction scripts (see *Coming soon*).
+- The released RoboMimic stack uses robosuite 1.5.1 / robomimic v0.5.0. The paper's downstream numbers were produced with the original Diffusion Policy stack (robosuite 1.2.0). The Diffusion Policy datasets were rendered with robosuite 1.2.0 and are loaded unchanged (their controller config is converted to the robosuite 1.5 format at load time). Rollouts under robosuite 1.5.1 have the same scene geometry and camera poses but slightly different lighting and textures, so success rates can be a few points below the paper.
 
 ## 🏗️ Repository Structure
 
@@ -150,7 +152,7 @@ GAP/
 │   ├── pretrain.py                  # GAP pre-training entry point
 │   ├── train.py / eval.py           # Diffusion Policy training / evaluation (Hydra)
 │   ├── configs/conf_pretrain_lift.yaml
-│   ├── scripts/                     # prepare_data.sh, pretrain.sh, train.sh, generate_seg_dataset.py
+│   ├── scripts/                     # prepare_data.sh, download_dp_datasets.py, generate_seg_dataset.py, pretrain.sh, train.sh
 │   └── diffusion_policy/            # Diffusion Policy code base + GAP encoder integration
 ├── maniskill/
 │   ├── pretrain.py / train.py

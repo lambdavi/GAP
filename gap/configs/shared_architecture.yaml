@@ -16,7 +16,7 @@ spatial_softmax_strategy: vanilla
 spatial_softmax_version: v2
 temperature: 1
 num_keypoints: 16         # K keypoints per camera view
-vit_input_size: 224       # ViT input resolution (VC-1 / DINOv2 native); frames are resized + ImageNet-normalized
+vit_input_size: 128       # ViT input resolution used in the paper (VC-1: 128 -> 8x8 patches; DINO: 126). Native is 224.
 vit_upsample_first: true
 post_adapter_layer_norm: false
 

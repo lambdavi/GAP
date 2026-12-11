@@ -68,6 +68,10 @@ class StackCubeEnv(BaseEnv):
             initial_pose=sapien.Pose(p=[1, 0, 0.1]),
         )
 
+    def _region_offset(self, b: int) -> torch.Tensor:
+        """Per-episode shift of the cube placement region (none in StackCube-e)."""
+        return torch.zeros((b, 2), device=self.device)
+
     def _initialize_episode(self, env_idx: torch.Tensor, options: dict):
         with torch.device(self.device):
             b = len(env_idx)
@@ -75,7 +79,7 @@ class StackCubeEnv(BaseEnv):
 
             xyz = torch.zeros((b, 3), device=self.device)
             xyz[:, 2] = 0.02
-            xy = torch.zeros((b, 2), device=self.device)
+            xy = self._region_offset(b)
             region = [[-0.1, -0.2], [0.1, 0.2]]
             sampler = randomization.UniformPlacementSampler(
                 bounds=region, batch_size=b, device=self.device
@@ -176,3 +180,13 @@ class StackCubeEnv(BaseEnv):
         self, obs: Any, action: torch.Tensor, info: dict
     ):
         return self.compute_dense_reward(obs=obs, action=action, info=info) / 8
+
+
+@register_env("StackCube-e-wide", max_episode_steps=50)
+class StackCubeWideEnv(StackCubeEnv):
+    """StackCube-e with the StackCube-v1 spawn distribution: the placement region is shifted by a
+    random offset in [-0.1, 0.1]^2 per episode. Cube rotation stays locked. Used to evaluate
+    policies trained on StackCube-e demos under wider spawns."""
+
+    def _region_offset(self, b: int) -> torch.Tensor:
+        return torch.rand((b, 2), device=self.device) * 0.2 - 0.1

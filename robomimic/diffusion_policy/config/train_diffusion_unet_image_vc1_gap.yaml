@@ -56,6 +56,11 @@ policy:
       temperature: 1.0
       vit_upsample_first: True
       target_map_size: [32, 32]
+      # Same image preprocessing as GAP pre-training (gap/configs/shared_architecture.yaml):
+      # DP images in [-1, 1] -> [0, 1] -> resize to vit_input_size -> ImageNet normalization.
+      vit_input_size: 128   # paper setting; must match the GAP checkpoint
+      normalize_input: True
+      input_range: symmetric
     resize_shape: null
     crop_shape: [80, 80]
     random_crop: True
@@ -139,7 +144,7 @@ checkpoint:
   topk:
     monitor_key: test_mean_score
     mode: max
-    k: 5
+    k: 1   # each checkpoint is ~4.6 GB (U-Net + EMA + optimizer); keep only the best + latest
     format_str: epoch={epoch:04d}-test_mean_score={test_mean_score:.3f}.ckpt
   save_last_ckpt: True
   save_last_snapshot: False

@@ -1,6 +1,7 @@
 """
 VC-1 backbone only (split architecture).
 """
+import contextlib
 import math
 import os
 import sys
@@ -24,6 +25,40 @@ except ImportError:
     model_utils = None  # type: ignore
 
 
+def _resize_to_vit_input(x, input_size, patch_size):
+    """Resize to input_size x input_size (or keep H, W if None), floored to a patch multiple."""
+    H, W = x.shape[2], x.shape[3]
+    h, w = (input_size, input_size) if input_size else (H, W)
+    size = ((h // patch_size) * patch_size, (w // patch_size) * patch_size)
+    if (H, W) != size:
+        x = F.interpolate(x, size=size, mode="bilinear", align_corners=False)
+    return x
+
+
+def _run_frozen_aware(module, x, chunk_size, call):
+    """Run a ViT in chunks; under no_grad when neither the ViT nor the input needs gradients."""
+    needs_grad = x.requires_grad or any(p.requires_grad for p in module.parameters())
+    ctx = contextlib.nullcontext() if (needs_grad and torch.is_grad_enabled()) else torch.no_grad()
+    with ctx:
+        if chunk_size and x.shape[0] > chunk_size:
+            return torch.cat([call(c) for c in x.split(chunk_size)], dim=0)
+        return call(x)
+
+
+def _vit_preprocess(x, input_size, patch_size, normalize_input, input_range):
+    """Match GAP pre-training: RGB in [0, 1] -> resize to input_size -> ImageNet normalization.
+
+    Diffusion Policy feeds images normalized to [-1, 1] (input_range="symmetric")."""
+    if input_range == "symmetric":
+        x = (x + 1.0) * 0.5
+    x = _resize_to_vit_input(x, input_size, patch_size)
+    if normalize_input:
+        mean = torch.tensor([0.485, 0.456, 0.406], device=x.device, dtype=x.dtype).view(1, 3, 1, 1)
+        std = torch.tensor([0.229, 0.224, 0.225], device=x.device, dtype=x.dtype).view(1, 3, 1, 1)
+        x = (x - mean) / std
+    return x
+
+
 class VC1Backbone(nn.Module):
     """
     Channel pre-adapter + VC-1 ViT with reshape_embedding, optional upsample to target grid.
@@ -40,6 +75,8 @@ class VC1Backbone(nn.Module):
         upsample_image_to_ideal_resolution=False,
         use_intermediate_layer=False,
         intermediate_layer_index=6,
+        input_size=None,
+        input_range="unit",
     ):
         super().__init__()
         if model_utils is None:
@@ -57,6 +94,8 @@ class VC1Backbone(nn.Module):
         self.use_intermediate_layer = use_intermediate_layer
         self.intermediate_layer_index = intermediate_layer_index
         self.ideal_resolution = 224
+        self.input_size = input_size      # e.g. 128 (paper); None keeps the input size
+        self.input_range = input_range    # "unit" ([0, 1]) or "symmetric" ([-1, 1], Diffusion Policy)
 
         if in_channels != 3:
             self.adapter_conv = nn.Conv2d(in_channels, 3, kernel_size=1)
@@ -100,16 +139,7 @@ class VC1Backbone(nn.Module):
                 mode="bicubic",
                 align_corners=False,
             )
-        H, W = x.shape[2], x.shape[3]
-        h_mult = (H // self.patch_size) * self.patch_size
-        w_mult = (W // self.patch_size) * self.patch_size
-        if H != h_mult or W != w_mult:
-            x = F.interpolate(x, size=(h_mult, w_mult), mode="bilinear", align_corners=False)
-
-        if self.normalize_input:
-            mean = torch.tensor([0.485, 0.456, 0.406], device=x.device).view(1, 3, 1, 1)
-            std = torch.tensor([0.229, 0.224, 0.225], device=x.device).view(1, 3, 1, 1)
-            x = (x - mean) / std
+        x = _vit_preprocess(x, self.input_size, self.patch_size, self.normalize_input, self.input_range)
 
         H_new, W_new = x.shape[2], x.shape[3]
         vit = self.backbone
@@ -142,7 +172,7 @@ class VC1Backbone(nn.Module):
                     )
                 features = vit.handle_outcome(selected_tokens)
             else:
-                features = vit(x)
+                features = _run_frozen_aware(vit, x, 256, vit)
         finally:
             vit.patch_embed.img_size = orig_img_size
             vit.pos_embed = orig_pos_embed

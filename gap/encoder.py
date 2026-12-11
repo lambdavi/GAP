@@ -20,7 +20,7 @@ class EncoderConfig:
     target_map_size: int = 32
     freeze_backbone: bool = True
     vit_upsample_first: bool = True
-    vit_input_size: int = 224
+    vit_input_size: int = 128
     post_adapter_layer_norm: bool = False
 
 

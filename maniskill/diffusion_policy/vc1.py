@@ -24,12 +24,11 @@ def _run_frozen_aware(module, x, chunk_size, call):
 
 
 def _resize_to_vit_input(x, input_size, patch_size):
-    """Resize to (input_size, input_size); if input_size is None, floor to a patch multiple."""
+    """Resize to input_size x input_size (or keep H, W if None), floored to a multiple of the
+    patch size: e.g. 224 -> 224 for both VC-1 and DINO; 128 -> 128 (VC-1) / 126 (DINO)."""
     H, W = x.shape[2], x.shape[3]
-    if input_size:
-        size = (input_size, input_size)
-    else:
-        size = ((H // patch_size) * patch_size, (W // patch_size) * patch_size)
+    h, w = (input_size, input_size) if input_size else (H, W)
+    size = ((h // patch_size) * patch_size, (w // patch_size) * patch_size)
     if (H, W) != size:
         x = F.interpolate(x, size=size, mode="bilinear", align_corners=False)
     return x

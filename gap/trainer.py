@@ -78,7 +78,7 @@ class GAPPretrainConfig:
     separate_camera_weights: bool = True
     temperature: float = 1.0
     vit_upsample_first: bool = True
-    vit_input_size: int = 224
+    vit_input_size: int = 128
     post_adapter_layer_norm: bool = False
     # optimization
     total_iters: int = 10_000

@@ -226,8 +226,8 @@ class Args:
     pretrain_loss: str = "gap_loss"
     vit_normalization: str = "imagenet"
     """(unused) ViT backbones always apply ImageNet normalization internally."""
-    vit_input_size: int = 224
-    """ViT backbones (VC-1, DINO) resize every frame to vit_input_size x vit_input_size (native 224)."""
+    vit_input_size: int = 128
+    """ViT backbones (VC-1, DINO) resize every frame to vit_input_size x vit_input_size (paper: 128; ViT native 224)."""
     vit_upsample_first: bool = True
     """if toggled, upsample the feature map before applying spatial softmax. This is important for ViT backbones where the feature map is very small (e.g., 8x8) and we want more keypoints."""
     use_post_adapter: bool = False
@@ -750,6 +750,12 @@ class Agent(nn.Module):
                          f"GAP checkpoint was pre-trained with vision_model={ckpt_vision!r} but "
                          f"training uses vision_model={args.vision_model!r}. Use matching backbones."
                      )
+                 ckpt_size = (loaded_sd.get("cfg") or {}).get("vit_input_size")
+                 if ckpt_size is not None and ckpt_size != args.vit_input_size:
+                     raise RuntimeError(
+                         f"GAP checkpoint was pre-trained with vit_input_size={ckpt_size} but training "
+                         f"uses vit_input_size={args.vit_input_size}. Use the same input resolution."
+                     )
              elif "ema_agent" in loaded_sd:
                  print("Found 'ema_agent' in checkpoint, extracting visual encoder from it.")
                  full_agent_sd = loaded_sd["ema_agent"]
@@ -1086,7 +1092,7 @@ class Agent(nn.Module):
             rgb = rgb.reshape(B, args.obs_horizon, num_cams, 3, 128, 128)
             
             # 2. ViT foundation models (VC-1 / DINO): pass RGB in [0, 1]; the backbone resizes to
-            #    vit_input_size (224, native resolution) and applies ImageNet normalization.
+            #    vit_input_size (128 as in the paper) and applies ImageNet normalization.
             if "dino" in args.vision_model or "vc1" in args.vision_model:
                 rgb_final = rgb / 255.0
             elif args.pretrain_model == "r3m":

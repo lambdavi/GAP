@@ -70,6 +70,29 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         if cfg.training.get('pretrained_obs_encoder_checkpoint'):
             self.load_pretrained_encoder(cfg.training.pretrained_obs_encoder_checkpoint)
 
+    def _check_gap_ckpt_compat(self, ckpt_cfg):
+        """A GAP checkpoint must match the policy encoder's backbone and input resolution."""
+        rgb_cfg = self.cfg.policy.obs_encoder.get('rgb_model') or {}
+        getter = str(rgb_cfg.get('_target_', ''))
+        name = str(rgb_cfg.get('name', ''))
+        if 'vc1' in getter:
+            policy_vision = 'vc1'
+        elif 'dino' in getter:
+            policy_vision = 'dino_v2_s' if name.endswith(('v2s', 'v2_s')) else ('dino_v2' if 'v2' in name else 'dino_v3')
+        else:
+            policy_vision = None
+        ckpt_vision = ckpt_cfg.get('vision_model')
+        if policy_vision and ckpt_vision and ckpt_vision != policy_vision:
+            raise RuntimeError(
+                f"GAP checkpoint was pre-trained with vision_model={ckpt_vision!r} but the policy "
+                f"uses {policy_vision!r} ({getter}:{name}). Use matching backbones.")
+        ckpt_size = ckpt_cfg.get('vit_input_size')
+        policy_size = rgb_cfg.get('vit_input_size', 128)
+        if ckpt_size is not None and ckpt_size != policy_size:
+            raise RuntimeError(
+                f"GAP checkpoint was pre-trained with vit_input_size={ckpt_size} but the policy "
+                f"uses vit_input_size={policy_size}. Use the same input resolution.")
+
     def load_pretrained_encoder(self, checkpoint_path):
         import dill
         print(f"Loading pretrained encoder from {checkpoint_path}")
@@ -91,6 +114,7 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         elif 'visual_encoder' in payload:
             # GAP shared pretrain checkpoint (gap/trainer.py)
             print("Detected GAP pretrain checkpoint format")
+            self._check_gap_ckpt_compat(payload.get('cfg') or {})
             ve_sd = payload['visual_encoder']
             if hasattr(self.model.obs_encoder, 'rgb_model'):
                 # Multi-view GAP encoder (MultiViewWrapperAdvSplit) shared across RGB cameras

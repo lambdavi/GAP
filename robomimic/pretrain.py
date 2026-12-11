@@ -25,6 +25,7 @@ class PretrainArgs:
     dataset_path: Optional[str] = None
     output_dir: Optional[str] = None
     vision_model: Optional[str] = None
+    vit_input_size: Optional[int] = None
     batch_size: Optional[int] = None
     total_iters: Optional[int] = None
     num_demos: Optional[int] = None
@@ -63,7 +64,7 @@ def _build_cfg_from_yaml(yaml_cfg: dict, args) -> GAPPretrainConfig:
         separate_camera_weights=yaml_cfg.get("separate_camera_weights", True),
         fusion_mode=yaml_cfg.get("fusion_mode", "late"),
         vit_upsample_first=yaml_cfg.get("vit_upsample_first", True),
-        vit_input_size=yaml_cfg.get("vit_input_size", 224),
+        vit_input_size=args.vit_input_size or yaml_cfg.get("vit_input_size", 128),
         post_adapter_layer_norm=yaml_cfg.get("post_adapter_layer_norm", False),
         temperature=yaml_cfg.get("temperature", 1.0),
     )
