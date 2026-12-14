@@ -125,7 +125,7 @@ class VC1Backbone(nn.Module):
         if self.upsample_first:
             target_size = (self.target_feature_map, self.target_feature_map)
             if feature_map.shape[2:] != target_size:
-                feature_map = F.interpolate(feature_map, size=target_size, mode='bilinear', align_corners=False)
+                feature_map = F.interpolate(feature_map.float(), size=target_size, mode='bilinear', align_corners=False)
 
         return feature_map
 

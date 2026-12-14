@@ -125,6 +125,8 @@ A ManiSkill-only pre-training (paper ablation) is available with `bash scripts/p
 |---|---|
 | Backbone | VC-1 ViT-B, frozen (`vision_model: vc1`; `dino_v2`, `dino_v2_s`, `lerobot_resnet18`, … also supported) |
 | Input resolution | frames resized to 128×128 (paper setting; 126×126 for DINO patch 14) and ImageNet-normalized inside the ViT backbone (`vit_input_size`; native 224 also supported, the GAP checkpoint and policy must use the same value) |
+| Pre-training augmentation | per image: colour jitter, grayscale, solarize, blur, noise; random crop (20% padding) and horizontal/vertical flips applied to image and segmentation alike (`augmentation` in the pre-training configs, `gap/augment.py`) |
+| Pre-training precision | TF32 matmuls and bf16 autocast for the encoder forward pass, loss in fp32 (`mixed_precision: bf16`; set `no` for fp32). Loss curves match fp32 at about 1.9x the speed on an A100 |
 | Adapter | per-camera 3×3 conv → 1×1 conv → spatial softmax, K = 16 keypoints per view, 2 views |
 | GAP loss | λ_c = 0.3 (centroid), λ_s = 0.5 (spread, σ_target = 0.8·√(A/π)), λ_d = 2.0 (diversity, δ_min = 0.15) |
 | Proxy pre-training | RoboMimic Lift, 100 demos, 10k steps, batch 64, lr 1e-4 (cosine) |
@@ -146,6 +148,7 @@ GAP/
 │   ├── configs/shared_architecture.yaml   # encoder + GAP loss (paper settings)
 │   ├── loss.py                      # L_center, L_spread, L_div
 │   ├── encoder.py                   # frozen VFM + spatial adapter + spatial softmax
+│   ├── augment.py                   # pre-training image augmentation (image + mask aligned)
 │   ├── trainer.py                   # action-free GAP pre-training loop
 │   └── datasets/                    # RGB + segmentation loaders (RoboMimic, ManiSkill)
 ├── robomimic/

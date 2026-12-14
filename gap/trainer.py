@@ -13,6 +13,7 @@ from diffusers.optimization import get_scheduler
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
+from gap.augment import AugmentConfig, augment
 from gap.encoder import EncoderConfig, build_gap_encoder
 from gap.loss import GAPLoss
 from gap.viz import (
@@ -80,11 +81,14 @@ class GAPPretrainConfig:
     vit_upsample_first: bool = True
     vit_input_size: int = 128
     post_adapter_layer_norm: bool = False
+    # image augmentation (gap/augment.py); keys of AugmentConfig, empty = heavy defaults
+    augmentation: Dict = field(default_factory=dict)
     # optimization
     total_iters: int = 10_000
     batch_size: int = 64
     lr: float = 1e-4
     weight_decay: float = 1e-6
+    mixed_precision: str = "bf16"  # encoder forward under bf16 autocast ("no" = fp32); loss stays fp32
     num_workers: int = 4
     seed: int = 42
     device: str = "cuda:0"
@@ -157,6 +161,17 @@ class GAPPretrainer:
     def __init__(self, cfg: GAPPretrainConfig):
         self.cfg = cfg
         self.device = torch.device(cfg.device if torch.cuda.is_available() else "cpu")
+        if self.device.type == "cuda":
+            # TF32 tensor cores for fp32 matmuls/convs (Ampere+); torch leaves matmul TF32 off by default.
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+        if cfg.mixed_precision not in ("bf16", "no"):
+            raise ValueError(f"mixed_precision must be 'bf16' or 'no', got {cfg.mixed_precision!r}")
+        self.use_bf16 = (
+            cfg.mixed_precision == "bf16"
+            and self.device.type == "cuda"
+            and torch.cuda.is_bf16_supported()
+        )
         enc_cfg = EncoderConfig(
             vision_model=cfg.vision_model,
             num_cameras=cfg.num_cameras,
@@ -171,6 +186,7 @@ class GAPPretrainer:
         )
         self.encoder = build_gap_encoder(enc_cfg).to(self.device)
         self.id_to_kp_group = build_id_to_kp_group(cfg.kp_object_ids, cfg.kp_per_object)
+        self.augment_cfg = AugmentConfig.from_dict(cfg.augmentation)
         self.loss_fn = GAPLoss(
             num_cameras=cfg.num_cameras,
             horizon=cfg.obs_horizon,
@@ -192,7 +208,7 @@ class GAPPretrainer:
         )
 
     def _prepare_batch(
-        self, rgb: torch.Tensor, seg: torch.Tensor
+        self, rgb: torch.Tensor, seg: torch.Tensor, augment_images: bool = False
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         rgb: (B, T, N, 3, H, W)
@@ -201,6 +217,9 @@ class GAPPretrainer:
         """
         b, t, n, c, h, w = rgb.shape
         rgb = normalize_rgb(rgb)
+        if augment_images:
+            flat_rgb, flat_seg = augment(rgb.reshape(-1, c, h, w), seg.reshape(-1, h, w), self.augment_cfg)
+            rgb, seg = flat_rgb.view(b, t, n, c, h, w), flat_seg.view(b, t, n, h, w)
         rgb = rgb.view(b * t, n, c, h, w)
         rgb_stacked = rgb.flatten(1, 2)  # (B*T, N*3, H, W)
         seg_flat = seg.view(b * t, n, h, w).float()
@@ -209,15 +228,16 @@ class GAPPretrainer:
     def _extract_keypoints(
         self, rgb_stacked: torch.Tensor, eval_mode: bool = False
     ) -> torch.Tensor:
-        ret = self.encoder(
-            rgb_stacked, return_heatmaps=True, eval_mode=eval_mode
-        )
+        with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
+            ret = self.encoder(
+                rgb_stacked, return_heatmaps=True, eval_mode=eval_mode
+            )
         if not isinstance(ret, tuple):
             raise RuntimeError("Encoder must return keypoints when return_heatmaps=True")
-        return ret[1]
+        return ret[1].float()
 
-    def compute_loss(self, rgb: torch.Tensor, seg: torch.Tensor):
-        rgb_stacked, seg_flat, _ = self._prepare_batch(rgb, seg)
+    def compute_loss(self, rgb: torch.Tensor, seg: torch.Tensor, augment_images: bool = False):
+        rgb_stacked, seg_flat, _ = self._prepare_batch(rgb, seg, augment_images)
         keypoints = self._extract_keypoints(rgb_stacked)
         total, center, spread, diversity, rigid = self.loss_fn(
             keypoints, seg_flat, self.id_to_kp_group
@@ -373,7 +393,7 @@ class GAPPretrainer:
                 seg = batch["seg"].to(self.device, non_blocking=True)
                 viz_batch = batch
 
-                parts = self.compute_loss(rgb, seg)
+                parts = self.compute_loss(rgb, seg, augment_images=True)
                 loss = parts["loss"]
 
                 self.optimizer.zero_grad(set_to_none=True)

@@ -71,7 +71,7 @@ class DinoBackbone(nn.Module):
         if self.upsample_first:
             target_map_size = (self.target_feature_map, self.target_feature_map)
             if feature_map.shape[2:] != target_map_size:
-                feature_map = F.interpolate(feature_map, size=target_map_size, mode='bilinear', align_corners=False)
+                feature_map = F.interpolate(feature_map.float(), size=target_map_size, mode='bilinear', align_corners=False)
 
         # Dense map passed to CameraPostAdapter / used as MAE reconstruction target when pretraining.
         return feature_map
