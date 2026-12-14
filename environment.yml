@@ -7,7 +7,7 @@ dependencies:
   - python=3.10
   - pip
   - setuptools=70
-  - cmake            # builds egl_probe (robomimic offscreen rendering)
+  - cmake<4          # builds egl_probe (robomimic offscreen rendering); its CMakeLists needs CMake < 4
   - pip:
       # --- Core ML / diffusion policy ---
       - torch==2.7.1

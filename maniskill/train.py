@@ -1577,6 +1577,7 @@ if __name__ == "__main__":
         if args.active_seg:
             tags.append("active_seg")
         tags += args.wandb_tags
+        os.makedirs(base_log_path, exist_ok=True)
         wandb.init(
             project=args.wandb_project_name,
             entity=args.wandb_entity,
@@ -1586,7 +1587,7 @@ if __name__ == "__main__":
             save_code=True,
             group=args.wandb_group,
             tags=tags,
-            dir=scratch_dir if scratch_dir else None, # Helper to keep wandb metadata off Home
+            dir=base_log_path,  # keep wandb files next to the run
         )
         # Save config file
         wandb.save(config_path)

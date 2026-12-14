@@ -54,7 +54,7 @@ bash setup_env.sh          # creates the `gap` env from environment.yml, then in
 conda activate gap
 ```
 
-`setup_env.sh` installs robomimic with `--no-deps` (its pins would downgrade `diffusers`/`transformers`) and VC-1 from [eai-vc](https://github.com/facebookresearch/eai-vc). DINOv2/v3 weights are downloaded from Hugging Face on first use. For headless rendering set `MUJOCO_GL=egl` (the scripts do this by default).
+`setup_env.sh` installs robomimic with `--no-deps` (its pins would downgrade `diffusers`/`transformers`) and VC-1 from [eai-vc](https://github.com/facebookresearch/eai-vc). DINOv2/v3 weights are downloaded from Hugging Face on first use. For headless rendering set `MUJOCO_GL=egl` (the scripts do this by default). On clusters whose compute nodes have no internet access, cache the Hugging Face files once from a login node: robomimic v0.5.0 loads the CLIP tokenizer on import (`python -c "from transformers import AutoTokenizer; AutoTokenizer.from_pretrained('openai/clip-vit-large-patch14')"`), and VC-1 downloads its weights to `site-packages/model_ckpts/` on first use.
 
 ## 📦 Data
 
