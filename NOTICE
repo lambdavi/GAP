@@ -1,0 +1,21 @@
+GAP: Geometric Anchor Pre-training
+Copyright (c) 2026 Davide Buoso, Politecnico di Torino
+Licensed under the MIT License (see LICENSE).
+
+This repository includes code from third-party projects, which keep their own licenses:
+
+- robomimic/diffusion_policy/ is derived from Diffusion Policy
+  (https://github.com/real-stanford/diffusion_policy), MIT License,
+  Copyright (c) 2023 Columbia Artificial Intelligence and Robotics Lab.
+  See robomimic/diffusion_policy/LICENSE. Subdirectories that ship their own
+  LICENSE file (env/kitchen/relay_policy_learning/..., model/bet/libraries/mingpt)
+  are covered by that file.
+  Files in it have been modified for GAP (encoders, adapters, configs).
+
+- maniskill/diffusion_policy/ is derived from the ManiSkill diffusion policy baseline
+  (https://github.com/haosulab/ManiSkill, examples/baselines/diffusion_policy),
+  Apache License 2.0. See maniskill/diffusion_policy/LICENSE.
+  Files in it have been modified for GAP (encoders, adapters, GAP loss).
+
+Not included but used by default: the VC-1 model (https://github.com/facebookresearch/eai-vc),
+installed by setup_env.sh, whose code and weights are licensed CC BY-NC 4.0 (non-commercial).

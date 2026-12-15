@@ -180,6 +180,12 @@ If you find this work useful in your research, please cite:
 }
 ```
 
+## License
+
+The GAP code is released under the [MIT License](LICENSE), Copyright (c) 2026 Davide Buoso, Politecnico di Torino.
+Code derived from [Diffusion Policy](https://github.com/real-stanford/diffusion_policy) (`robomimic/diffusion_policy/`, MIT) and from the [ManiSkill](https://github.com/haosulab/ManiSkill) diffusion policy baseline (`maniskill/diffusion_policy/`, Apache-2.0) keeps its original license; see [NOTICE](NOTICE).
+The default backbone, [VC-1](https://github.com/facebookresearch/eai-vc), is not included in this repository and is licensed CC BY-NC 4.0, so it may not be used commercially.
+
 ## Acknowledgements
 
 We gratefully acknowledge the following open-source projects:
