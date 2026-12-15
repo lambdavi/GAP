@@ -96,7 +96,12 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
     def load_pretrained_encoder(self, checkpoint_path):
         import dill
         print(f"Loading pretrained encoder from {checkpoint_path}")
-        checkpoint_path = pathlib.Path(checkpoint_path)
+        import sys
+        repo_root = str(pathlib.Path(__file__).resolve().parents[3])
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from gap.hub import resolve_checkpoint
+        checkpoint_path = pathlib.Path(resolve_checkpoint(checkpoint_path))
         payload = torch.load(checkpoint_path.open('rb'), pickle_module=dill)
         
         encoder_state_dict = dict()
@@ -294,7 +299,9 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         
         # Load into model
         missing, unexpected = self.model.obs_encoder.load_state_dict(filtered_state_dict, strict=False)
-        print(f"Loaded pretrained encoder into model. \nMissing keys: {missing} \nUnexpected keys: {unexpected}")
+        n_bb = sum("backbone" in k for k in missing)
+        print(f"Loaded pretrained encoder into model. Missing: {len(missing)} ({n_bb} frozen backbone weights, loaded from the backbone itself), "
+              f"other missing: {[k for k in missing if 'backbone' not in k][:5]}, unexpected: {list(unexpected)[:5]}")
 
         if 'visual_encoder' in payload:
             # A GAP checkpoint must initialize every adapter weight; never skip silently.
@@ -310,7 +317,7 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         # Load into EMA model if it exists
         if self.ema_model is not None:
             missing, unexpected = self.ema_model.obs_encoder.load_state_dict(filtered_state_dict, strict=False)
-            print(f"Loaded pretrained encoder into EMA model. \nMissing keys: {missing} \nUnexpected keys: {unexpected}")
+            print(f"Loaded pretrained encoder into EMA model. Missing: {len(missing)}, unexpected: {len(unexpected)}")
 
     def visualize_keypoints(self, batch):
         import matplotlib.pyplot as plt

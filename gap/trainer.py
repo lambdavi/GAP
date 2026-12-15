@@ -284,11 +284,20 @@ class GAPPretrainer:
         return viz
 
     def save_checkpoint(self, path: Path, tag: str = "pretrain"):
+        """Save the trainable adapter weights. The frozen backbone (e.g. VC-1, CC BY-NC) is not
+        stored: downstream training builds it from its own pretrained weights, so the checkpoint
+        stays small and redistributable."""
         path.parent.mkdir(parents=True, exist_ok=True)
+        trainable = {n for n, p in self.encoder.named_parameters() if p.requires_grad}
+        state = {
+            k: v for k, v in self.encoder.state_dict().items()
+            if "backbone" not in k or k in trainable
+        }
         payload = {
             "tag": tag,
             "cfg": self.cfg.__dict__,
-            "visual_encoder": self.encoder.state_dict(),
+            "visual_encoder": state,
+            "adapter_only": len(state) < len(self.encoder.state_dict()),
         }
         torch.save(payload, path)
         print(f"Saved checkpoint to {path}")

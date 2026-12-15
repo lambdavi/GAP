@@ -735,7 +735,12 @@ class Agent(nn.Module):
 
         if args.pretrained_vision_encoder_path is not None and not args.load_policy:
              print(f"Loading vision encoder weights from {args.pretrained_vision_encoder_path}")
-             state_dict = torch.load(args.pretrained_vision_encoder_path, map_location="cpu", weights_only=False)
+             import pathlib as _pl
+             _root = str(_pl.Path(__file__).resolve().parents[1])
+             if _root not in sys.path:
+                 sys.path.insert(0, _root)
+             from gap.hub import resolve_checkpoint
+             state_dict = torch.load(resolve_checkpoint(args.pretrained_vision_encoder_path), map_location="cpu", weights_only=False)
              
              # Handle if the checkpoint is the whole agent or just the encoder
              loaded_sd = state_dict
@@ -939,7 +944,10 @@ class Agent(nn.Module):
              missing, unexpected = self.visual_encoder.load_state_dict(state_dict, strict=False)
              print(f"Direct load: Missing: {len(missing)}, Unexpected: {len(unexpected)}")
              
-             if len(missing) > 0:
+             if is_gap_ckpt and all("backbone" in k for k in missing):
+                 if missing:
+                     print(f"Adapter-only GAP checkpoint: {len(missing)} frozen backbone weights come from the backbone itself.")
+             elif len(missing) > 0:
                  print(f"Missing keys sample: {missing[:5]}")
                  print(f"Unexpected keys sample: {unexpected[:5]}")
                  

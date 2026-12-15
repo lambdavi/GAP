@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 TASK="${1:?task: can|square|tool_hang}"; DEMOS="${2:?num demos}"; SEED="${3:?seed}"; shift 3
 DATA_DIR="$(realpath "${DATA_DIR:-data/robomimic/datasets}")"
 GAP_CKPT="${GAP_CKPT:-runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt}"
-if [ "$GAP_CKPT" = "none" ]; then GAP_CKPT=null; else GAP_CKPT="$(realpath "$GAP_CKPT")"; fi
+if [ "$GAP_CKPT" = "none" ]; then GAP_CKPT=null; elif [[ "$GAP_CKPT" != hf://* ]]; then GAP_CKPT="$(realpath "$GAP_CKPT")"; fi
 export MUJOCO_GL="${MUJOCO_GL:-egl}"
 
 python train.py --config-name=train_diffusion_unet_image_vc1_gap \

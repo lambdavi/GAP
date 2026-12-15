@@ -6,6 +6,7 @@
   <a href="https://arxiv.org/abs/2605.15836"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
   <a href="https://lambdavi.github.io/gap"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=flat-square&labelColor=444444" alt="Project Page"></a>
   <a href="https://doi.org/10.1109/IROS61738.2026.11776654"><img src="https://img.shields.io/badge/IEEE-IROS%202026-00629B?style=flat-square&labelColor=444444" alt="IEEE IROS 2026"></a>
+  <a href="https://huggingface.co/lambdavi/gap-adapter-vc1"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model-FFD21E?style=flat-square&labelColor=444444" alt="Hugging Face model"></a>
 </p>
 
 **[Davide Buoso](https://lambdavi.github.io)**, Andrea Protopapa, Stefano Di Carlo, Francesca Pistilli, Giuseppe Averta
@@ -31,13 +32,13 @@ GAP improves data-efficient visuomotor policy learning in robotic manipulation b
 
 ## 🔥 News
 
-- **[2026/12/15]** First public code release: GAP pre-training, losses, and diffusion-policy training/evaluation for RoboMimic (Can, Square, Tool Hang) and ManiSkill (StackCube-e).
+- **[2026/12/15]** First public code release: GAP pre-training, losses, and diffusion-policy training/evaluation for RoboMimic (Can, Square, Tool Hang) and ManiSkill (StackCube-e), plus the pre-trained GAP adapter on [Hugging Face](https://huggingface.co/lambdavi/gap-adapter-vc1).
 - **[2026/05/15]** Paper released on [arXiv](https://arxiv.org/abs/2605.15836). See the [project page](https://lambdavi.github.io/gap) for results and videos.
 
 ### ⏳ Coming soon
 
 - Scripts that reproduce every table and ablation of the paper end-to-end (all demo budgets, seeds, and baselines: E-E fine-tuning, frozen VFM + SS, AFA).
-- Pre-trained GAP checkpoints and trained policies on the Hugging Face Hub.
+- Trained policies on the Hugging Face Hub.
 
 ## 💡 Why GAP Works
 
@@ -100,11 +101,25 @@ Approximate cost of each step on one NVIDIA A100 (64 GB), measured with this cod
 
 | Step | Time | Disk / GPU memory |
 |---|---|---|
-| GAP pre-training (Lift, 10k steps, bf16) | ~18 min | checkpoint ~340 MB |
+| GAP pre-training (Lift, 10k steps, bf16) | ~18 min | adapter checkpoint ~14 MB |
 | RoboMimic Square, 1000 epochs (incl. validation and rollouts) | ~11 h | ~27 GB GPU; ~5 GB per checkpoint (`latest.ckpt` + top-k by score) |
 | ManiSkill StackCube-e, 50k iterations | ~3.5 h | RGB demos ~3 GB |
 
 Training resumes from `latest.ckpt` when re-run with the same `hydra.run.dir` (RoboMimic), so it can be split across shorter cluster jobs.
+
+### 🤗 Pre-trained GAP adapter
+
+The Lift-pretrained adapter used for all downstream tasks is on the Hugging Face Hub: [lambdavi/gap-adapter-vc1](https://huggingface.co/lambdavi/gap-adapter-vc1) (14 MB). It contains only the adapter weights; the frozen VC-1 backbone is not redistributed and comes from eai-vc as usual. Use it instead of running step 1 by passing the Hub path wherever a GAP checkpoint is expected:
+
+```bash
+cd robomimic
+GAP_CKPT=hf://lambdavi/gap-adapter-vc1/gap_adapter_vc1_lift_128.pt bash scripts/train.sh square 50 0
+
+cd maniskill
+bash scripts/train.sh --num_demos 50 --pretrained_vision_encoder_path hf://lambdavi/gap-adapter-vc1/gap_adapter_vc1_lift_128.pt
+```
+
+The file is downloaded once and cached by `huggingface_hub`.
 
 ### 1. GAP pre-training (Lift proxy task, action-free)
 
@@ -113,7 +128,7 @@ cd robomimic
 bash scripts/pretrain.sh          # add --track to log to Weights & Biases
 ```
 
-Trains only the spatial adapter (frozen VC-1) for 10k steps on 100 Lift trajectories using the simulator segmentation masks. Output: `robomimic/runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt`. This single checkpoint initializes the encoder for **all** downstream tasks. Keypoint overlays are written to `runs/.../vis_keypoints/`.
+Trains only the spatial adapter (frozen VC-1) for 10k steps on 100 Lift trajectories using the simulator segmentation masks. Output: `robomimic/runs/robomimic_lift_pretrain/checkpoints/pretrain_final.pt` (adapter weights only; the frozen backbone is rebuilt from its own pretrained weights). This single checkpoint initializes the encoder for **all** downstream tasks. Keypoint overlays are written to `runs/.../vis_keypoints/`.
 
 ### 2. Downstream: RoboMimic (Can, Square, Tool Hang)
 
@@ -173,6 +188,7 @@ GAP/
 │   ├── encoder.py                   # frozen VFM + spatial adapter + spatial softmax
 │   ├── augment.py                   # pre-training image augmentation (image + mask aligned)
 │   ├── trainer.py                   # action-free GAP pre-training loop
+│   ├── hub.py                       # hf:// checkpoint paths (Hugging Face Hub)
 │   └── datasets/                    # RGB + segmentation loaders (RoboMimic, ManiSkill)
 ├── robomimic/
 │   ├── pretrain.py                  # GAP pre-training entry point
