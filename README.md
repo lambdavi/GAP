@@ -10,9 +10,13 @@
 <p align="center">
   <a href="https://arxiv.org/abs/2605.15836"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
   <a href="https://lambdavi.github.io/gap"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=flat-square&labelColor=444444" alt="Project Page"></a>
+  <a href="https://doi.org/10.1109/IROS61738.2026.11776654"><img src="https://img.shields.io/badge/IEEE-IROS%202026-00629B?style=flat-square&labelColor=444444" alt="IEEE IROS 2026"></a>
 </p>
 
 **[Davide Buoso](https://lambdavi.github.io)**, Andrea Protopapa, Stefano Di Carlo, Francesca Pistilli, Giuseppe Averta
+
+🏆 **Accepted at [IROS 2026](https://doi.org/10.1109/IROS61738.2026.11776654), Pittsburgh**<br>
+✨ **Spotlight at the ICRA 2026 Workshop on Open Challenges in Rigorous Robot Perception**
 
 </div>
 
@@ -185,13 +189,15 @@ GAP/
 If you find this work useful in your research, please cite:
 
 ```bibtex
-@article{buoso2026gap,
-  title   = {{GAP}: Geometric Anchor Pre-training for Data-Efficient Visuomotor Learning of Manipulation Tasks},
-  author  = {Buoso, Davide and Protopapa, Andrea and Di Carlo, Stefano and Pistilli, Francesca and Averta, Giuseppe},
-  journal = {arXiv preprint arXiv:2605.15836},
-  year    = {2026},
-  url     = {https://arxiv.org/abs/2605.15836}
-}
+@INPROCEEDINGS{buoso2026gap,
+  author={Buoso, Davide and Protopapa, Andrea and Di Carlo, Stefano and Pistilli, Francesca and Averta, Giuseppe},
+  booktitle={2026 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)}, 
+  title={GAP: Geometric Anchor Pre-training for Data-Efficient Visuomotor Learning of Manipulation Tasks}, 
+  year={2026},
+  volume={},
+  number={},
+  pages={4117-4124},
+  doi={10.1109/IROS61738.2026.11776654}}
 ```
 
 ## License
