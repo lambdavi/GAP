@@ -1,11 +1,6 @@
 <div align="center">
 
-<p style="display: flex; align-items: center; justify-content: center; gap: 1.25rem; flex-wrap: wrap; margin: 0;">
-  <img src="media/gap_icon.jpg" width="100" alt="GAP logo">
-  <span style="text-align: left;">
-    <h1 style="border: none; margin: 0;">GAP: Geometric Anchor Pre-training<br>for Data-Efficient Visuomotor Learning of Manipulation Tasks</h1>
-  </span>
-</p>
+<h1>GAP: Geometric Anchor Pre-training<br>for Data-Efficient Visuomotor Learning of Manipulation Tasks</h1>
 
 <p align="center">
   <a href="https://arxiv.org/abs/2605.15836"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
@@ -28,6 +23,11 @@ GAP improves data-efficient visuomotor policy learning in robotic manipulation b
 🔒 **Frozen VFMs:** keeps Vision Foundation Model weights fixed and shifts adaptation to a small spatial pooling module  
 📉 **Beats bottleneck collapse:** prevents the adapter from overfitting to task-irrelevant visual shortcuts in low-data regimes  
 🚀 **Strong few-shot transfer:** with only 15–50 demonstrations, GAP-regularized adapters consistently outperform end-to-end fine-tuning and high-capacity attention poolers (e.g., AFA) on RoboMimic and ManiSkill benchmarks when paired with a Diffusion Policy  
+
+<p align="center">
+  <img src="media/gap_keypoints.gif" width="720" alt="GAP keypoints on Lift, Can, Square and StackCube-e">
+</p>
+<p align="center"><em>Keypoints of a single GAP checkpoint, pre-trained on RoboMimic Lift only, on demonstrations of the pre-training task and three unseen tasks (agent-view and wrist camera). Colours mark the four keypoint groups. No segmentation is used on the transfer tasks.</em></p>
 
 ## 🔥 News
 
