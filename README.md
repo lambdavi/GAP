@@ -15,6 +15,8 @@
 
 **[Davide Buoso](https://lambdavi.github.io)**, Andrea Protopapa, Stefano Di Carlo, Francesca Pistilli, Giuseppe Averta
 
+VANDAL Lab, Politecnico di Torino
+
 🏆 **Accepted at [IROS 2026](https://doi.org/10.1109/IROS61738.2026.11776654), Pittsburgh**<br>
 ✨ **Spotlight at the ICRA 2026 Workshop on Open Challenges in Rigorous Robot Perception**
 
