@@ -25,7 +25,7 @@ GAP improves data-efficient visuomotor policy learning in robotic manipulation b
 
 ## 🔥 News
 
-- **[2026/12/10]** First public code release: GAP pre-training, losses, and diffusion-policy training/evaluation for RoboMimic (Can, Square, Tool Hang) and ManiSkill (StackCube).
+- **[2026/12/15]** First public code release: GAP pre-training, losses, and diffusion-policy training/evaluation for RoboMimic (Can, Square, Tool Hang) and ManiSkill (StackCube-e).
 - **[2026/05/15]** Paper released on [arXiv](https://arxiv.org/abs/2605.15836). See the [project page](https://lambdavi.github.io/gap) for results and videos.
 
 ### ⏳ Coming soon
@@ -62,13 +62,15 @@ conda activate gap
 
 ```bash
 cd robomimic
-bash scripts/prepare_data.sh      # -> data/robomimic/datasets/<task>/ph/{image_seg,image}.hdf5
-                                  #    optional: [DATA_DIR] [TASKS...], e.g. data/robomimic/datasets can square
+bash scripts/prepare_data.sh                                        # Lift (pre-training) + Can + Square
+bash scripts/prepare_data.sh data/robomimic/datasets lift           # Lift only (enough for ManiSkill)
+bash scripts/prepare_data.sh data/robomimic/datasets can square tool_hang   # adds Tool Hang (66.5 GB)
+# -> data/robomimic/datasets/lift/ph/image_seg.hdf5, data/robomimic/datasets/<task>/ph/image.hdf5
 ```
 
-This downloads the official v1.5 Lift demos and renders RGB + per-element segmentation for the first 100 of them (`lift/ph/image_seg.hdf5`, used only for GAP pre-training). For the downstream tasks it downloads the [Diffusion Policy](https://diffusion-policy.cs.columbia.edu/) image datasets used in the paper, unchanged: Can (2.0 GB), Square (2.6 GB) and Tool Hang (66.5 GB). Only these files are fetched from the 85 GB release archive (`scripts/download_dp_datasets.py`).
+The Lift proxy data is always built: the script downloads the official v1.5 Lift demos and renders RGB + per-element segmentation for the first 100 of them (`lift/ph/image_seg.hdf5`, used only for GAP pre-training). For the downstream tasks it downloads the [Diffusion Policy](https://diffusion-policy.cs.columbia.edu/) image datasets used in the paper, unchanged: Can (2.0 GB) and Square (2.6 GB) by default, Tool Hang (66.5 GB) only when requested. Only these files are fetched from the 85 GB release archive (`scripts/download_dp_datasets.py`); files already present are skipped.
 
-**ManiSkill** (StackCube):
+**ManiSkill** (StackCube-e):
 
 ```bash
 cd maniskill
@@ -79,9 +81,21 @@ This generates ~1000 StackCube-e demonstrations with ManiSkill's motion-planning
 
 Segmentation masks are only used for GAP pre-training; downstream policies see RGB only.
 
+ManiSkill training starts from the GAP checkpoint pre-trained on RoboMimic Lift, so ManiSkill-only users still need the Lift proxy data: `cd robomimic && bash scripts/prepare_data.sh data/robomimic/datasets lift` (no downstream downloads).
+
 ## 🧭 Usage
 
 All settings that define the method live in `gap/configs/shared_architecture.yaml` (encoder + GAP loss) and are merged into every benchmark config.
+
+Approximate cost of each step on one NVIDIA A100 (64 GB), measured with this code:
+
+| Step | Time | Disk / GPU memory |
+|---|---|---|
+| GAP pre-training (Lift, 10k steps, bf16) | ~18 min | checkpoint ~340 MB |
+| RoboMimic Square, 1000 epochs (incl. validation and rollouts) | ~11 h | ~27 GB GPU; ~5 GB per checkpoint (`latest.ckpt` + top-k by score) |
+| ManiSkill StackCube-e, 50k iterations | ~3.5 h | demos ~17 GB |
+
+Training resumes from `latest.ckpt` when re-run with the same `hydra.run.dir` (RoboMimic), so it can be split across shorter cluster jobs.
 
 ### 1. GAP pre-training (Lift proxy task, action-free)
 
@@ -106,7 +120,7 @@ Config: `robomimic/diffusion_policy/config/train_diffusion_unet_image_vc1_gap.ya
 python eval.py -c <run_dir>/checkpoints/latest.ckpt -o <out_dir>
 ```
 
-### 3. Downstream: ManiSkill (StackCube)
+### 3. Downstream: ManiSkill (StackCube-e)
 
 ```bash
 cd maniskill
