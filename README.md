@@ -3,10 +3,11 @@
 <h1>GAP: Geometric Anchor Pre-training<br>for Data-Efficient Visuomotor Learning of Manipulation Tasks</h1>
 
 <p align="center">
-  <a href="https://arxiv.org/abs/2605.15836"><img src="https://img.shields.io/badge/Paper-arXiv-red?style=flat-square&labelColor=444444" alt="Paper arXiv"></a>
-  <a href="https://lambdavi.github.io/gap"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=flat-square&labelColor=444444" alt="Project Page"></a>
-  <a href="https://doi.org/10.1109/IROS61738.2026.11776654"><img src="https://img.shields.io/badge/IEEE-IROS%202026-00629B?style=flat-square&labelColor=444444" alt="IEEE IROS 2026"></a>
-  <a href="https://huggingface.co/lambdavi/gap-adapter-vc1"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model-FFD21E?style=flat-square&labelColor=444444" alt="Hugging Face model"></a>
+  <a href="https://arxiv.org/abs/2605.15836"><img src="https://img.shields.io/badge/arXiv-2605.15836-B31B1B?style=for-the-badge&logo=arxiv&logoColor=white" alt="arXiv"></a>
+  <a href="https://doi.org/10.1109/IROS61738.2026.11776654"><img src="https://img.shields.io/badge/IEEE-IROS%202026-00629B?style=for-the-badge&logo=ieee&logoColor=white" alt="IEEE IROS 2026"></a>
+  <a href="https://lambdavi.github.io/gap"><img src="https://img.shields.io/badge/Project-Page-2EA44F?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Project page"></a>
+  <a href="https://huggingface.co/lambdavi/gap-adapter-vc1"><img src="https://img.shields.io/badge/Hugging%20Face-Model-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="Hugging Face model"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-555555?style=for-the-badge" alt="MIT license"></a>
 </p>
 
 **[Davide Buoso](https://lambdavi.github.io)**, Andrea Protopapa, Stefano Di Carlo, Francesca Pistilli, Giuseppe Averta
