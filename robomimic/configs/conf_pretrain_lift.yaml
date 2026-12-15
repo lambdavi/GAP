@@ -4,7 +4,7 @@
 # (RoboMimic Can / Square / Tool Hang and ManiSkill StackCube).
 
 seed: 42
-track: true
+track: false   # --track logs to Weights & Biases
 wandb_project_name: gap_robomimic_pretrain
 wandb_entity: null
 wandb_tags: [robomimic, lift, gap, pretrain]

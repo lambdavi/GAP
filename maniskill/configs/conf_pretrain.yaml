@@ -3,14 +3,14 @@
 # Architecture + loss: gap/configs/shared_architecture.yaml (merged at load time).
 
 seed: 1
-track: true
+track: false   # --track logs to Weights & Biases
 wandb_project_name: gap_maniskill_pretrain
 wandb_entity: null
 wandb_tags: [maniskill, gap, pretrain]
 
-# --- ManiSkill dataset (rgb+segmentation, see maniskill/scripts/prepare_data.sh) ---
+# --- ManiSkill dataset (needs segmentation: bash scripts/prepare_data.sh data/maniskill/demos 1000 16 rgb+segmentation) ---
 env_id: StackCube-e
-demo_path: data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+demo_path: data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb+segmentation.pd_ee_delta_pos.physx_cpu.h5
 num_demos: 100
 val_ratio: 0.0
 demo_type: motionplanning

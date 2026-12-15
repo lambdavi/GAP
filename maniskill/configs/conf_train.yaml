@@ -2,7 +2,7 @@
 # Encoder architecture + GAP settings: gap/configs/shared_architecture.yaml (merged at load time).
 
 seed: 7
-track: true
+track: false   # --track logs to Weights & Biases
 wandb_project_name: gap_maniskill_train
 wandb_entity: null
 wandb_tags: [stackcube, gap]
@@ -17,7 +17,7 @@ control_mode: pd_ee_delta_pos
 max_episode_steps: 200
 active_seg: true
 include_velocity: false   # state = qpos + tcp pose (no qvel)
-demo_path: data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+demo_path: data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb.pd_ee_delta_pos.physx_cpu.h5  # RGB only
 num_demos: 50             # paper: 15 / 20 / 30 / 50
 demo_type: motionplanning
 val_ratio: 0.00

@@ -134,7 +134,7 @@ training:
 logging:
   project: gap_robomimic_train
   resume: True
-  mode: online
+  mode: offline   # local W&B logs, no login needed; logging.mode=online to sync live
   name: ${now:%Y.%m.%d-%H.%M.%S}_${name}_${task_name}_seed${training.seed}
   tags: ["${name}", "${task_name}", "${exp_name}", "vc1", "gap"]
   id: null

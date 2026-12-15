@@ -1587,7 +1587,6 @@ if __name__ == "__main__":
             save_code=True,
             group=args.wandb_group,
             tags=tags,
-            dir=base_log_path,  # keep wandb files next to the run
         )
         # Save config file
         wandb.save(config_path)

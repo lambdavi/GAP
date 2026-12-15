@@ -49,6 +49,11 @@ GAP adds a lightweight, **action-free pre-training stage** for the spatial adapt
 
 When transferred to downstream manipulation tasks, the GAP-regularized adapter serves as a highly reliable coordinate interface for a Diffusion Policy.
 
+## 📌 Takeaways
+
+- **Regularize the pooling, not just the features.** GAP pre-trains the spatial softmax together with the convolutional layers of the adapter that extract its features, so the keypoints already sit on objects when policy training starts. In our experiments this makes the downstream policy converge faster than training the same adapter from scratch.
+- **In-domain masks work too.** If the target simulator provides segmentation, pre-training GAP on the target task itself (e.g. the ManiSkill-only pre-training in `maniskill/configs/conf_pretrain.yaml`) is the way to get the best results. The paper focuses on *transferable* pre-training instead: a single checkpoint, pre-trained once on RoboMimic Lift, initializes the encoder for every downstream task and benchmark.
+
 ## ⚙️ Installation
 
 One conda environment covers both benchmarks (Linux + NVIDIA GPU; PyTorch 2.7.1, ManiSkill 3.0.1, robosuite 1.5.1, robomimic v0.5.0):
@@ -78,14 +83,12 @@ The Lift proxy data is always built: the script downloads the official v1.5 Lift
 
 ```bash
 cd maniskill
-bash scripts/prepare_data.sh      # -> data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb+segmentation+depth.pd_ee_delta_pos.physx_cpu.h5
+bash scripts/prepare_data.sh      # -> data/maniskill/demos/StackCube-e/motionplanning/trajectory.rgb.pd_ee_delta_pos.physx_cpu.h5
 ```
 
-This generates ~1000 StackCube-e demonstrations with ManiSkill's motion-planning solver (a few minutes on CPU) and replays them with RGB + segmentation + depth observations and the `pd_ee_delta_pos` controller (~17 GB). Do not use the official StackCube-v1 demos: their cubes have random yaw, which does not match the StackCube-e evaluation distribution.
+This generates ~1000 StackCube-e demonstrations with ManiSkill's motion-planning solver (a few minutes on CPU) and replays them with RGB observations and the `pd_ee_delta_pos` controller (~3 GB). Do not use the official StackCube-v1 demos: their cubes have random yaw, which does not match the StackCube-e evaluation distribution.
 
-Segmentation masks are only used for GAP pre-training; downstream policies see RGB only.
-
-ManiSkill training starts from the GAP checkpoint pre-trained on RoboMimic Lift, so ManiSkill-only users still need the Lift proxy data: `cd robomimic && bash scripts/prepare_data.sh data/robomimic/datasets lift` (no downstream downloads).
+Downstream policies see RGB only, and GAP is pre-trained on RoboMimic Lift, so ManiSkill needs no segmentation or depth. ManiSkill-only users still need the Lift proxy data: `cd robomimic && bash scripts/prepare_data.sh data/robomimic/datasets lift` (no downstream downloads). Only the optional ManiSkill-only pre-training (paper ablation) needs segmentation: `bash scripts/prepare_data.sh data/maniskill/demos 1000 16 rgb+segmentation`.
 
 ## 🧭 Usage
 
@@ -97,7 +100,7 @@ Approximate cost of each step on one NVIDIA A100 (64 GB), measured with this cod
 |---|---|---|
 | GAP pre-training (Lift, 10k steps, bf16) | ~18 min | checkpoint ~340 MB |
 | RoboMimic Square, 1000 epochs (incl. validation and rollouts) | ~11 h | ~27 GB GPU; ~5 GB per checkpoint (`latest.ckpt` + top-k by score) |
-| ManiSkill StackCube-e, 50k iterations | ~3.5 h | demos ~17 GB |
+| ManiSkill StackCube-e, 50k iterations | ~3.5 h | RGB demos ~3 GB |
 
 Training resumes from `latest.ckpt` when re-run with the same `hydra.run.dir` (RoboMimic), so it can be split across shorter cluster jobs.
 
@@ -118,7 +121,7 @@ bash scripts/train.sh square 50 0          # <task: can|square|tool_hang> <num_d
 GAP_CKPT=none bash scripts/train.sh square 50 0   # baseline: same frozen VC-1, adapters not GAP-initialized
 ```
 
-Config: `robomimic/diffusion_policy/config/train_diffusion_unet_image_vc1_gap.yaml` (Diffusion Policy U-Net, 1000 epochs, batch 512, lr 1e-4). The metric is `test/mean_score` (success rate over 100 rollouts, evaluated every 200 epochs). A trained checkpoint can be re-evaluated with:
+Config: `robomimic/diffusion_policy/config/train_diffusion_unet_image_vc1_gap.yaml` (Diffusion Policy U-Net, 1000 epochs, batch 512, lr 1e-4). The metric is `test/mean_score` (success rate over 100 rollouts, evaluated every 200 epochs). W&B logs are written offline by default (`wandb sync` uploads them later); add `logging.mode=online` to log live. A trained checkpoint can be re-evaluated with:
 
 ```bash
 python eval.py -c <run_dir>/checkpoints/latest.ckpt -o <out_dir>
@@ -131,7 +134,7 @@ cd maniskill
 bash scripts/train.sh --num_demos 50 --seed 7
 ```
 
-Config: `maniskill/configs/conf_train.yaml` (50k iterations, batch 256, lr 1e-3, U-Net dims [64, 128, 256]). By default it loads the RoboMimic Lift GAP checkpoint from step 1. The reported metric is `eval/success_once` over 100 evaluation episodes (logged to TensorBoard, and to W&B with `track: true`).
+Config: `maniskill/configs/conf_train.yaml` (50k iterations, batch 256, lr 1e-3, U-Net dims [64, 128, 256]). By default it loads the RoboMimic Lift GAP checkpoint from step 1. The reported metric is `eval/success_once` over 100 evaluation episodes (logged to TensorBoard; add `--track` to log to W&B).
 
 The task is **StackCube-e** (`maniskill/env/stack_cube_e.py`): StackCube-v1 with the cube z-rotation locked and cubes spawned in a fixed region. Demonstrations are generated in StackCube-e itself (see *Data*). The policy state is joint positions + TCP pose (`include_velocity: false`).
 
