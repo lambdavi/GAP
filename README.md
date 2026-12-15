@@ -7,7 +7,6 @@
   <a href="https://doi.org/10.1109/IROS61738.2026.11776654"><img src="https://img.shields.io/badge/IEEE-IROS%202026-00629B?style=for-the-badge&logo=ieee&logoColor=white" alt="IEEE IROS 2026"></a>
   <a href="https://lambdavi.github.io/gap"><img src="https://img.shields.io/badge/Project-Page-2EA44F?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Project page"></a>
   <a href="https://huggingface.co/lambdavi/gap-adapter-vc1"><img src="https://img.shields.io/badge/Hugging%20Face-Model-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="Hugging Face model"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-555555?style=for-the-badge" alt="MIT license"></a>
 </p>
 
 **[Davide Buoso](https://lambdavi.github.io)**, Andrea Protopapa, Stefano Di Carlo, Francesca Pistilli, Giuseppe Averta
