@@ -70,6 +70,29 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         if cfg.training.get('pretrained_obs_encoder_checkpoint'):
             self.load_pretrained_encoder(cfg.training.pretrained_obs_encoder_checkpoint)
 
+    def _check_gap_ckpt_compat(self, ckpt_cfg):
+        """A GAP checkpoint must match the policy encoder's backbone and input resolution."""
+        rgb_cfg = self.cfg.policy.obs_encoder.get('rgb_model') or {}
+        getter = str(rgb_cfg.get('_target_', ''))
+        name = str(rgb_cfg.get('name', ''))
+        if 'vc1' in getter:
+            policy_vision = 'vc1'
+        elif 'dino' in getter:
+            policy_vision = 'dino_v2_s' if name.endswith(('v2s', 'v2_s')) else ('dino_v2' if 'v2' in name else 'dino_v3')
+        else:
+            policy_vision = None
+        ckpt_vision = ckpt_cfg.get('vision_model')
+        if policy_vision and ckpt_vision and ckpt_vision != policy_vision:
+            raise RuntimeError(
+                f"GAP checkpoint was pre-trained with vision_model={ckpt_vision!r} but the policy "
+                f"uses {policy_vision!r} ({getter}:{name}). Use matching backbones.")
+        ckpt_size = ckpt_cfg.get('vit_input_size')
+        policy_size = rgb_cfg.get('vit_input_size', 128)
+        if ckpt_size is not None and ckpt_size != policy_size:
+            raise RuntimeError(
+                f"GAP checkpoint was pre-trained with vit_input_size={ckpt_size} but the policy "
+                f"uses vit_input_size={policy_size}. Use the same input resolution.")
+
     def load_pretrained_encoder(self, checkpoint_path):
         import dill
         print(f"Loading pretrained encoder from {checkpoint_path}")
@@ -88,6 +111,20 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
                 if k.startswith(prefix):
                     encoder_state_dict[k[len(prefix):]] = v
         
+        elif 'visual_encoder' in payload:
+            # GAP shared pretrain checkpoint (gap/trainer.py)
+            print("Detected GAP pretrain checkpoint format")
+            self._check_gap_ckpt_compat(payload.get('cfg') or {})
+            ve_sd = payload['visual_encoder']
+            if hasattr(self.model.obs_encoder, 'rgb_model'):
+                # Multi-view GAP encoder (MultiViewWrapperAdvSplit) shared across RGB cameras
+                encoder_state_dict = {f"rgb_model.{k}": v for k, v in ve_sd.items()}
+            elif hasattr(self.model.obs_encoder, 'key_model_map') and 'rgb' in self.model.obs_encoder.key_model_map:
+                encoder_state_dict = {f"key_model_map.rgb.{k}": v for k, v in ve_sd.items()}
+            else:
+                encoder_state_dict = ve_sd
+            print(f"Extracted {len(encoder_state_dict)} encoder parameters from 'visual_encoder'")
+
         elif 'agent' in payload or 'ema_agent' in payload:
             # Maniskill (train_sphere_fix.py) checkpoint format
             print("Detected Maniskill checkpoint format")
@@ -133,7 +170,10 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
             print(f"Extracted {len(encoder_state_dict)} encoder parameters from '{agent_key}'")
         
         else:
-            raise ValueError(f"Unrecognized checkpoint format. Expected 'state_dicts.model' or 'agent'/'ema_agent' keys in checkpoint.")
+            raise ValueError(
+                "Unrecognized checkpoint format. Expected 'state_dicts.model', "
+                "'visual_encoder', or 'agent'/'ema_agent' keys in checkpoint."
+            )
         
         
         if len(encoder_state_dict) == 0:
@@ -255,6 +295,17 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
         # Load into model
         missing, unexpected = self.model.obs_encoder.load_state_dict(filtered_state_dict, strict=False)
         print(f"Loaded pretrained encoder into model. \nMissing keys: {missing} \nUnexpected keys: {unexpected}")
+
+        if 'visual_encoder' in payload:
+            # A GAP checkpoint must initialize every adapter weight; never skip silently.
+            missing_adapter = [k for k in missing if 'backbone' not in k and k != '_dummy_variable']
+            if size_mismatches or missing_adapter or unexpected:
+                raise RuntimeError(
+                    "GAP checkpoint does not match the obs encoder. "
+                    f"Size mismatches: {size_mismatches[:5]}; missing adapter keys: {missing_adapter[:5]}; "
+                    f"unexpected keys: {list(unexpected)[:5]}. Check that rgb_model (backbone, num keypoints, "
+                    "fusion) matches the GAP pre-training config."
+                )
         
         # Load into EMA model if it exists
         if self.ema_model is not None:
@@ -373,8 +424,7 @@ class TrainDiffusionUnetImageWorkspace(BaseWorkspace):
 
             plt.tight_layout()
             fig.canvas.draw()
-            img_data = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-            img_data = img_data.reshape(fig.canvas.get_width_height()[::-1] + (3,))
+            img_data = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
             plt.close(fig)
             return {'keypoints': img_data}
 

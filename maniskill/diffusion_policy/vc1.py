@@ -2,20 +2,49 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import math
+import contextlib
 
 try:
     from vc_models.models.vit import model_utils
 except ImportError:
     pass
 
+
+
+def _run_frozen_aware(module, x, chunk_size, call):
+    """Run a ViT on x in chunks. If the ViT and the input need no gradient (frozen backbone),
+    run under no_grad: at 224 px a batch of ~1k frames would otherwise OOM in attention."""
+    needs_grad = x.requires_grad or any(p.requires_grad for p in module.parameters())
+    ctx = contextlib.nullcontext() if (needs_grad and torch.is_grad_enabled()) else torch.no_grad()
+    with ctx:
+        if chunk_size and x.shape[0] > chunk_size:
+            outs = [call(c) for c in x.split(chunk_size)]
+            return torch.cat(outs, dim=0)
+        return call(x)
+
+
+def _resize_to_vit_input(x, input_size, patch_size):
+    """Resize to input_size x input_size (or keep H, W if None), floored to a multiple of the
+    patch size: e.g. 224 -> 224 for both VC-1 and DINO; 128 -> 128 (VC-1) / 126 (DINO)."""
+    H, W = x.shape[2], x.shape[3]
+    h, w = (input_size, input_size) if input_size else (H, W)
+    size = ((h // patch_size) * patch_size, (w // patch_size) * patch_size)
+    if (H, W) != size:
+        x = F.interpolate(x, size=size, mode="bilinear", align_corners=False)
+    return x
+
+
 class VC1Backbone(nn.Module):
     """
     Unified class handling both channel adaptation (PreAdapter) and the VC1 Vision Transformer.
     """
-    def __init__(self, in_channels, model_version="vc1_vitb", patch_size=16, normalize_input=False, target_feature_map=32, upsample_first=True):
+    def __init__(self, in_channels, model_version="vc1_vitb", patch_size=16, normalize_input=True, target_feature_map=32, upsample_first=True, input_size=224):
         super().__init__()
         self.patch_size = patch_size
         self.normalize_input = normalize_input
+        # Inputs are RGB in [0, 1]; they are resized to input_size (VC-1 native: 224 -> 14x14 patches)
+        # and ImageNet-normalized here, matching the VC-1 pre-training transform.
+        self.input_size = input_size
         self.adapter_conv = None
         
         # Pre-adapter init
@@ -58,12 +87,8 @@ class VC1Backbone(nn.Module):
     def forward(self, x):
         # 1. Pre-adapter execution
         x = self.adapter_conv(x) if self.adapter_conv is not None else x
-        H, W = x.shape[2], x.shape[3]
-        h_mult = (H // self.patch_size) * self.patch_size
-        w_mult = (W // self.patch_size) * self.patch_size
-        if H != h_mult or W != w_mult:
-            x = F.interpolate(x, size=(h_mult, w_mult), mode='bilinear', align_corners=False)
-            
+        x = _resize_to_vit_input(x, self.input_size, self.patch_size)
+
         if self.normalize_input:
             mean = torch.tensor([0.485, 0.456, 0.406], device=x.device).view(1, 3, 1, 1)
             std = torch.tensor([0.229, 0.224, 0.225], device=x.device).view(1, 3, 1, 1)
@@ -78,7 +103,7 @@ class VC1Backbone(nn.Module):
             if H_new != orig_img_size[0] or W_new != orig_img_size[1]:
                 vit.patch_embed.img_size = (H_new, W_new)
                 vit.pos_embed = nn.Parameter(self._interpolate_pos_embed(orig_pos_embed, self.patch_size, H_new, W_new), requires_grad=False)
-            features = vit(x)
+            features = _run_frozen_aware(vit, x, 256, vit)
         finally:
             vit.patch_embed.img_size = orig_img_size
             vit.pos_embed = orig_pos_embed
@@ -100,7 +125,7 @@ class VC1Backbone(nn.Module):
         if self.upsample_first:
             target_size = (self.target_feature_map, self.target_feature_map)
             if feature_map.shape[2:] != target_size:
-                feature_map = F.interpolate(feature_map, size=target_size, mode='bilinear', align_corners=False)
+                feature_map = F.interpolate(feature_map.float(), size=target_size, mode='bilinear', align_corners=False)
 
         return feature_map
 

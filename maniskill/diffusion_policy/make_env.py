@@ -1,9 +1,17 @@
+from pathlib import Path
+import sys
 from typing import Optional
 import gymnasium as gym
 import mani_skill.envs
 from mani_skill.utils import gym_utils
 from mani_skill.utils.wrappers import CPUGymWrapper, FrameStack, RecordEpisode
 from mani_skill.vector.wrappers.gymnasium import ManiSkillVectorEnv
+
+# Register custom tasks (StackCube-e) in this process and in AsyncVectorEnv workers.
+_MS_ROOT = Path(__file__).resolve().parents[1]
+if str(_MS_ROOT) not in sys.path:
+    sys.path.insert(0, str(_MS_ROOT))
+import env.stack_cube_e  # noqa: F401
 
 def make_eval_envs(
     env_id,

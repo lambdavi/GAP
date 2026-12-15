@@ -3,6 +3,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import AutoModel
 
+from diffusion_policy.model.vision.vc1 import _run_frozen_aware, _vit_preprocess
+
 
 class DinoBackbone(nn.Module):
     """
@@ -21,6 +23,8 @@ class DinoBackbone(nn.Module):
         upsample_first=True,
         upsample_image_to_ideal_resolution=False,
         use_intermediate_layer=False,
+        input_size=None,
+        input_range="unit",
     ):
         super().__init__()
         self.patch_size = patch_size
@@ -31,6 +35,8 @@ class DinoBackbone(nn.Module):
         self.use_intermediate_layer = use_intermediate_layer
         self.adapter_conv = None
         self.ideal_resolution = 224
+        self.input_size = input_size
+        self.input_range = input_range
 
         if in_channels != 3:
             print(f"WARNING: Initializing adapter conv to map {in_channels} channels to 3 channels for DINO backbone.")
@@ -59,28 +65,16 @@ class DinoBackbone(nn.Module):
         ):
             x = F.interpolate(x, size=(self.ideal_resolution, self.ideal_resolution), mode="bicubic", align_corners=False)
 
-        h, w = x.shape[2], x.shape[3]
-        h_mult = (h // self.patch_size) * self.patch_size
-        w_mult = (w // self.patch_size) * self.patch_size
-        if h != h_mult or w != w_mult:
-            x = F.interpolate(x, size=(h_mult, w_mult), mode="bilinear", align_corners=False)
-
-        if self.normalize_input:
-            mean = torch.tensor([0.485, 0.456, 0.406], device=x.device).view(1, 3, 1, 1)
-            std = torch.tensor([0.229, 0.224, 0.225], device=x.device).view(1, 3, 1, 1)
-            x = (x - mean) / std
+        x = _vit_preprocess(x, self.input_size, self.patch_size, self.normalize_input, self.input_range)
 
         h_patches = x.shape[2] // self.patch_size
         w_patches = x.shape[3] // self.patch_size
 
-        outputs = self.backbone(
-            pixel_values=x,
-            output_hidden_states=self.use_intermediate_layer,
-        )
-        if self.use_intermediate_layer:
-            tokens = outputs.hidden_states[6]
-        else:
-            tokens = outputs.last_hidden_state
+        def _tokens(c):
+            out = self.backbone(pixel_values=c, output_hidden_states=self.use_intermediate_layer)
+            return out.hidden_states[6] if self.use_intermediate_layer else out.last_hidden_state
+
+        tokens = _run_frozen_aware(self.backbone, x, 256, _tokens)
         start_idx = 1 + self.num_registers
         tokens = tokens[:, start_idx:, :]
         bsz, _, channels = tokens.shape

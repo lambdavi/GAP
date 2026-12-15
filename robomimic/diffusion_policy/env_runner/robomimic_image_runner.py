@@ -19,9 +19,22 @@ from diffusion_policy.policy.base_image_policy import BaseImagePolicy
 from diffusion_policy.common.pytorch_util import dict_apply
 from diffusion_policy.env_runner.base_image_runner import BaseImageRunner
 from diffusion_policy.env.robomimic.robomimic_image_wrapper import RobomimicImageWrapper
+import diffusion_policy.common.mujoco_py_compat  # noqa: F401  (must precede robomimic imports)
 import robomimic.utils.file_utils as FileUtils
 import robomimic.utils.env_utils as EnvUtils
 import robomimic.utils.obs_utils as ObsUtils
+
+
+def _to_composite_controller_config(env_kwargs):
+    cfg = env_kwargs['controller_configs']
+    try:
+        from robosuite.controllers.composite.composite_controller_factory import (
+            refactor_composite_controller_config)
+    except ImportError:  # robosuite < 1.5: old format is native
+        return cfg
+    robots = env_kwargs.get('robots', 'Panda')
+    robot = robots[0] if isinstance(robots, (list, tuple)) else robots
+    return refactor_composite_controller_config(cfg, robot, ['right'])
 
 
 def create_env(env_meta, shape_meta, enable_render=True):
@@ -85,6 +98,11 @@ class RobomimicImageRunner(BaseImageRunner):
         if abs_action:
             env_meta['env_kwargs']['controller_configs']['control_delta'] = False
             rotation_transformer = RotationTransformer('axis_angle', 'rotation_6d')
+
+        # Datasets recorded with robosuite <= 1.4 (e.g. the Diffusion Policy release, robosuite 1.2)
+        # store a single-arm part controller config ({"type": "OSC_POSE", ...}). robosuite >= 1.5
+        # expects a composite config; convert it (no-op for configs that are already composite).
+        env_meta['env_kwargs']['controller_configs'] = _to_composite_controller_config(env_meta['env_kwargs'])
 
         def env_fn():
             robomimic_env = create_env(

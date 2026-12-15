@@ -1,5 +1,8 @@
 from typing import Union
-import pytorch3d.transforms as pt
+try:
+    import pytorch3d.transforms as pt
+except ImportError:  # pytorch3d is optional; identical torch implementation
+    import diffusion_policy.model.common.rotation_conversions as pt
 import torch
 import numpy as np
 import functools

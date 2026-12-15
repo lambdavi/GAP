@@ -3,11 +3,12 @@ import os
 import pathlib
 import hydra
 import copy
-from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
 import dill
 import torch
 import threading
+
+from diffusion_policy.common.hydra_compat import get_hydra_output_dir
 
 
 class BaseWorkspace:
@@ -23,7 +24,7 @@ class BaseWorkspace:
     def output_dir(self):
         output_dir = self._output_dir
         if output_dir is None:
-            output_dir = HydraConfig.get().runtime.output_dir
+            output_dir = get_hydra_output_dir()
         return output_dir
     
     def run(self):

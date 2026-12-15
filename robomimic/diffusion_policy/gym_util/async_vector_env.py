@@ -118,8 +118,8 @@ class AsyncVectorEnv(VectorEnv):
                 _obs_buffer = create_shared_memory(
                     self.single_observation_space, n=self.num_envs, ctx=ctx
                 )
-                self.observations = read_from_shared_memory(
-                    _obs_buffer, self.single_observation_space, n=self.num_envs
+                self.observations = read_from_shared_memory(  # gym >= 0.22 argument order (space first)
+                    self.single_observation_space, _obs_buffer, n=self.num_envs
                 )
             except CustomSpaceError:
                 raise ValueError(
@@ -186,7 +186,8 @@ class AsyncVectorEnv(VectorEnv):
         _, successes = zip(*[pipe.recv() for pipe in self.parent_pipes])
         self._raise_if_errors(successes)
 
-    def reset_async(self):
+    def reset_async(self, seed=None, options=None, **kwargs):
+        # seed/options accepted for gym>=0.22 VectorEnv.reset(); envs are seeded via call("seed", ...)
         self._assert_is_running()
         if self._state != AsyncState.DEFAULT:
             raise AlreadyPendingCallError(
@@ -199,7 +200,7 @@ class AsyncVectorEnv(VectorEnv):
             pipe.send(("reset", None))
         self._state = AsyncState.WAITING_RESET
 
-    def reset_wait(self, timeout=None):
+    def reset_wait(self, timeout=None, seed=None, options=None, **kwargs):
         """
         Parameters
         ----------
@@ -622,16 +623,16 @@ def _worker_shared_memory(index, env_fn, pipe, parent_pipe, shared_memory, error
             command, data = pipe.recv()
             if command == "reset":
                 observation = env.reset()
-                write_to_shared_memory(
-                    index, observation, shared_memory, observation_space
+                write_to_shared_memory(  # gym >= 0.22 argument order (space first)
+                    observation_space, index, observation, shared_memory
                 )
                 pipe.send((None, True))
             elif command == "step":
                 observation, reward, done, info = env.step(data)
                 # if done:
                 #     observation = env.reset()
-                write_to_shared_memory(
-                    index, observation, shared_memory, observation_space
+                write_to_shared_memory(  # gym >= 0.22 argument order (space first)
+                    observation_space, index, observation, shared_memory
                 )
                 pipe.send(((None, reward, done, info), True))
             elif command == "seed":

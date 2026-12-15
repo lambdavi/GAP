@@ -132,7 +132,7 @@ class CameraPostAdapter(nn.Module):
             pool_input = self.decoder(feature_map) if self.decoder is not None else feature_map
             if pool_input.shape[2:] != self.target_map_size:
                 pool_input = F.interpolate(
-                    pool_input, size=self.target_map_size, mode="bilinear", align_corners=False
+                    pool_input.float(), size=self.target_map_size, mode="bilinear", align_corners=False
                 )
             if return_heatmaps:
                 out, heatmaps = self.pool(pool_input, eval_mode=eval_mode, return_heatmaps=True)

@@ -1,0 +1,49 @@
+# GAP pre-training on the RoboMimic Lift proxy task (paper Sec. 4.1).
+# Architecture + loss: gap/configs/shared_architecture.yaml (merged at load time).
+# The resulting checkpoint is used for ALL downstream tasks
+# (RoboMimic Can / Square / Tool Hang and ManiSkill StackCube).
+
+seed: 42
+track: false   # --track logs to Weights & Biases
+wandb_project_name: gap_robomimic_pretrain
+wandb_entity: null
+wandb_tags: [robomimic, lift, gap, pretrain]
+
+# --- RoboMimic dataset (RGB + per-element segmentation, see robomimic/scripts/generate_seg_dataset.py) ---
+dataset_path: data/robomimic/datasets/lift/ph/image_seg.hdf5
+num_demos: 100            # paper: 100 proxy trajectories
+val_ratio: 0.0
+
+# GAP entity groups: robosuite element segmentation IDs (Lift, robosuite 1.4) and
+# number of keypoints assigned to each (must sum to num_keypoints).
+kp_object_ids: [71, 73, 76, 85]
+kp_per_object: [4, 4, 4, 4]
+
+# --- Image augmentation (gap/augment.py; training batches only, per image) ---
+# Photometric transforms change the RGB only; crop and flips are applied to RGB and segmentation alike.
+augmentation:
+  enabled: true
+  color_p: 0.8              # brightness / contrast / saturation / hue, applied together
+  brightness: 0.4           # x [0.6, 1.4]
+  contrast: 0.4             # x [0.6, 1.4]
+  saturation: [0.3, 1.7]
+  hue: 0.1                  # +-0.1 turn
+  grayscale_p: 0.2
+  solarize_p: 0.1
+  blur_p: 0.3
+  blur_sigma: [0.1, 1.5]    # mild: objects stay recognizable at 84 px
+  noise_p: 0.3
+  noise_std: 0.05
+  crop_pad: 0.2             # random crop after 20% padding (shift up to 20% of the image)
+  hflip_p: 0.5
+  vflip_p: 0.5
+
+# --- Optimization ---
+total_iters: 10000        # paper: 10k steps (~18 min on one A100 with bf16, ~35 min in fp32)
+batch_size: 64
+lr: 0.0001
+mixed_precision: bf16      # encoder forward in bf16 autocast (falls back to fp32 without bf16 support); "no" = fp32
+output_dir: runs/robomimic_lift_pretrain
+log_freq: 100
+save_freq: 5000
+additional_viz_freq: 5000

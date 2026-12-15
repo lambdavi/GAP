@@ -1,0 +1,37 @@
+# Shared GAP vision encoder + GAP loss settings (paper: arXiv 2605.15836).
+# Merged under every benchmark yaml by gap/config_loader.py
+# (maniskill/pretrain.py, maniskill/train.py, robomimic/pretrain.py).
+# Benchmark yaml files may override any key.
+
+# --- Observation / cameras ---
+obs_horizon: 2
+num_cameras: 2            # agent-view + wrist camera
+
+# --- Vision encoder: frozen VFM + 3x3 -> 1x1 conv adapter + spatial softmax ---
+vision_model: vc1         # paper default (VC-1 ViT-B). Alternatives: dino_v2, dino_v2_s, lerobot_resnet18, ...
+fusion_mode: late
+separate_camera_weights: true
+use_spatial_softmax: true
+spatial_softmax_strategy: vanilla
+spatial_softmax_version: v2
+temperature: 1
+num_keypoints: 16         # K keypoints per camera view
+vit_input_size: 128       # ViT input resolution used in the paper (VC-1: 128 -> 8x8 patches; DINO: 126). Native is 224.
+vit_upsample_first: true
+post_adapter_layer_norm: false
+
+# --- GAP loss (paper Sec. 3) ---
+center_weight: 0.3        # lambda_c
+spread_weight: 0.5        # lambda_s
+diversity_weight: 2.0     # lambda_d
+diversity_margin: 0.15    # delta_min, normalized image coords
+spread_scale: 0.8         # sigma_target = 0.8 * sqrt(A / pi)
+use_center_loss: true
+use_spread_loss: true
+use_diversity_loss: true
+use_rigid_loss: false     # optional temporal-rigidity term, not used in the paper
+
+# --- Loading the GAP checkpoint for downstream training ---
+pretrained_encoder: true
+freeze_backbone: true
+freeze_adapters: false

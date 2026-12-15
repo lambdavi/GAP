@@ -4,6 +4,7 @@ import numpy as np
 import gym
 from gym import spaces
 from omegaconf import OmegaConf
+import diffusion_policy.common.mujoco_py_compat  # noqa: F401  (must precede robomimic imports)
 from robomimic.envs.env_robosuite import EnvRobosuite
 import cv2
 
@@ -72,6 +73,12 @@ class RobomimicImageWrapper(gym.Env):
             val = raw_obs[key]
             # check if key is image
             if key in self.shape_meta['obs'] and self.shape_meta['obs'][key].get('type') == 'rgb':
+                 # robomimic >= 0.4 returns raw HWC uint8 frames (older versions post-processed
+                 # them); apply the same processing as robomimic 0.2/0.3: CHW float in [0, 1].
+                 if val.ndim == 3 and val.shape[-1] in (1, 3) and val.shape[0] not in (1, 3):
+                     val = np.moveaxis(val, -1, 0)
+                     if val.dtype == np.uint8:
+                         val = val.astype(np.float32) / 255.0
                  # check shape
                  target_shape = self.shape_meta['obs'][key]['shape']
                  # channel first

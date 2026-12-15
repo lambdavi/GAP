@@ -53,7 +53,14 @@ from diffusion_policy.utils import (
 )
 
 import warnings
+import pathlib
 
+# Register custom ManiSkill tasks (StackCube-e). Official tasks come from
+# `import mani_skill.envs` in diffusion_policy.make_env.
+_MS_ROOT = pathlib.Path(__file__).resolve().parent
+if str(_MS_ROOT) not in sys.path:
+    sys.path.insert(0, str(_MS_ROOT))
+import env.stack_cube_e  # noqa: F401
 
 
 class DummyWriter:
@@ -98,8 +105,8 @@ class Args:
     """total timesteps of the experiment"""
     batch_size: int = 256
     """the batch size of sample from the replay memory"""
-    include_velocity: bool = True
-    """if toggled, include velocity observations"""
+    include_velocity: bool = False
+    """if toggled, include joint velocities (qvel) in the state (paper: off, state = qpos + tcp pose)"""
     # Diffusion Policy specific arguments
     lr: float = 1e-4
     """the learning rate of the diffusion policy"""
@@ -218,7 +225,9 @@ class Args:
     vc1_interpolation: bool = False
     pretrain_loss: str = "gap_loss"
     vit_normalization: str = "imagenet"
-    """ imagenet or avg"""
+    """(unused) ViT backbones always apply ImageNet normalization internally."""
+    vit_input_size: int = 128
+    """ViT backbones (VC-1, DINO) resize every frame to vit_input_size x vit_input_size (paper: 128; ViT native 224)."""
     vit_upsample_first: bool = True
     """if toggled, upsample the feature map before applying spatial softmax. This is important for ViT backbones where the feature map is very small (e.g., 8x8) and we want more keypoints."""
     use_post_adapter: bool = False
@@ -661,10 +670,11 @@ class Agent(nn.Module):
             self.backbone = DinoBackbone(
                 in_channels=backbone_in,
                 model_version="v2" if "v2" in args.vision_model else "v3",
-                size="small" if "s" in args.vision_model else "base",
+                size="small" if args.vision_model.endswith("_s") else "base",
                 patch_size=14,
-                normalize_input=False,
+                normalize_input=True,
                 upsample_first=args.vit_upsample_first,
+                input_size=args.vit_input_size,
             )
             feature_dim = self.backbone.dino_dim
             if args.gradient_checkpointing and hasattr(self.backbone.backbone, 'gradient_checkpointing_enable'):
@@ -681,8 +691,9 @@ class Agent(nn.Module):
                 in_channels=backbone_in,
                 model_version="vc1_vitl" if "large" in args.vision_model else "vc1_vitb",
                 patch_size=16,
-                normalize_input=False,
+                normalize_input=True,
                 upsample_first=args.vit_upsample_first,
+                input_size=args.vit_input_size,
             )
             feature_dim = self.backbone.vc1_dim
             if args.gradient_checkpointing and hasattr(self.backbone.backbone, 'set_grad_checkpointing'):
@@ -730,8 +741,21 @@ class Agent(nn.Module):
              loaded_sd = state_dict
              state_dict = None
              
-             if "visual_encoder" in loaded_sd:
+             is_gap_ckpt = "visual_encoder" in loaded_sd
+             if is_gap_ckpt:
                  state_dict = loaded_sd["visual_encoder"]
+                 ckpt_vision = (loaded_sd.get("cfg") or {}).get("vision_model")
+                 if ckpt_vision is not None and ckpt_vision != args.vision_model:
+                     raise RuntimeError(
+                         f"GAP checkpoint was pre-trained with vision_model={ckpt_vision!r} but "
+                         f"training uses vision_model={args.vision_model!r}. Use matching backbones."
+                     )
+                 ckpt_size = (loaded_sd.get("cfg") or {}).get("vit_input_size")
+                 if ckpt_size is not None and ckpt_size != args.vit_input_size:
+                     raise RuntimeError(
+                         f"GAP checkpoint was pre-trained with vit_input_size={ckpt_size} but training "
+                         f"uses vit_input_size={args.vit_input_size}. Use the same input resolution."
+                     )
              elif "ema_agent" in loaded_sd:
                  print("Found 'ema_agent' in checkpoint, extracting visual encoder from it.")
                  full_agent_sd = loaded_sd["ema_agent"]
@@ -898,6 +922,17 @@ class Agent(nn.Module):
              
              for k in keys_to_remove:
                  del state_dict[k]
+
+             if is_gap_ckpt:
+                 # A GAP checkpoint must initialize every adapter weight; never skip silently.
+                 missing_gap = [k for k in model_sd if k not in state_dict and "backbone" not in k]
+                 if keys_to_remove or missing_gap:
+                     raise RuntimeError(
+                         "GAP checkpoint does not match the encoder architecture. "
+                         f"Shape mismatches: {keys_to_remove[:5]}; missing adapter keys: {missing_gap[:5]}. "
+                         "Check vision_model / num_keypoints / fusion_mode against the pre-training config."
+                     )
+                 print(f"GAP checkpoint: loaded {len(state_dict)} tensors (all adapter weights matched).")
              # -------------------------------------------------
              
              # Attempt to load
@@ -1056,46 +1091,10 @@ class Agent(nn.Module):
     
             rgb = rgb.reshape(B, args.obs_horizon, num_cams, 3, 128, 128)
             
-            # 2. Resolution Processing for Foundation Models
-            # CRITICAL: DINO uses 126x126, VC1 uses 128x128 - NO upscaling to 224x224!
-            if "dino" in args.vision_model:
-                # DINO ViT Resolution Fix: 126x126 (divisible by patch_size=14)
-                # Prevents 10x memory inflation from upscaling to 224x224
-                
-                if "v2" in args.vision_model:
-                    rgb_flat = rgb.reshape(-1, 3, 128, 128)
-                    rgb_resized = F.interpolate(
-                        rgb_flat, 
-                        size=(126, 126), 
-                        mode='bicubic', 
-                        align_corners=False
-                    )
-                else:
-                    rgb_resized = rgb
-                
-                # DINOv2 expects ImageNet normalization
-                rgb_01 = rgb_resized / 255.0
-                if args.vit_normalization == "imagenet":
-                    mean = torch.tensor([0.485, 0.456, 0.406], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.229, 0.224, 0.225], device=rgb.device).view(1, 3, 1, 1)
-                else:
-                    mean = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                rgb_final = (rgb_01 - mean) / std
-                # Restore original sequence dimensions
-                if "v2" in args.vision_model:
-                    rgb_final = rgb_final.view(B, args.obs_horizon, num_cams, 3, 126, 126)
-            elif "vc1" in args.vision_model:
-                # VC1: Keep native 128x128 (128/16 = 8x8 patch grid) - NO RESIZING
-                rgb_01 = rgb / 255.0
-                if args.vit_normalization == "imagenet":
-                    mean = torch.tensor([0.485, 0.456, 0.406], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.229, 0.224, 0.225], device=rgb.device).view(1, 3, 1, 1)
-                else:
-                    mean = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                    std = torch.tensor([0.5, 0.5, 0.5], device=rgb.device).view(1, 3, 1, 1)
-                rgb_final = (rgb_01 - mean) / std
-                
+            # 2. ViT foundation models (VC-1 / DINO): pass RGB in [0, 1]; the backbone resizes to
+            #    vit_input_size (128 as in the paper) and applies ImageNet normalization.
+            if "dino" in args.vision_model or "vc1" in args.vision_model:
+                rgb_final = rgb / 255.0
             elif args.pretrain_model == "r3m":
                 # R3M: Keep native 128x128 with no normalization
                 rgb_final = rgb / 255.0
@@ -1282,8 +1281,16 @@ if __name__ == "__main__":
         if idx + 1 < len(sys.argv):
             config_path = sys.argv[idx + 1]
             print(f"Loading configuration from {config_path}")
-            with open(config_path, "r") as f:
-                config_defaults = yaml.safe_load(f)
+            repo_root = pathlib.Path(__file__).resolve().parents[1]
+            if str(repo_root) not in sys.path:
+                sys.path.insert(0, str(repo_root))
+            from gap.config_loader import load_merged_config
+
+            cfg_file = pathlib.Path(config_path)
+            if not cfg_file.is_absolute():
+                cfg_file = pathlib.Path.cwd() / cfg_file
+            config_defaults = load_merged_config(cfg_file)
+            print("  (merged with gap/configs/shared_architecture.yaml)")
             
             # Remove --config and its argument from sys.argv so tyro doesn't complain
             sys.argv.pop(idx)
@@ -1302,7 +1309,9 @@ if __name__ == "__main__":
         # Filter out keys that are not in Args
         filtered_config = {k: v for k, v in config_defaults.items() if k in valid_keys}
         # Warn about ignored keys
-        ignored_keys = set(config_defaults.keys()) - valid_keys
+        # GAP loss keys live in the shared yaml and are only used by pre-training.
+        gap_loss_keys = {k for k in config_defaults if k.endswith(("_weight", "_loss")) or k in ("diversity_margin", "spread_scale")}
+        ignored_keys = set(config_defaults.keys()) - valid_keys - gap_loss_keys
         if ignored_keys:
             print(f"Warning: The following keys in config were ignored as they are not in Args: {ignored_keys}")
         default_args = Args(**filtered_config)
@@ -1334,7 +1343,7 @@ if __name__ == "__main__":
             args.fusion_mode,
             safe_obs_mode,
             demo_suffix,
-            "pr" if args.pretrained_encoder else "" + "fz" if args.freeze_backbone else "" + args.vision_model,
+            ("pr" if args.pretrained_encoder else "") + ("fz" if args.freeze_backbone else "") + args.vision_model,
             f"ss-{args.spatial_softmax_strategy[:3]}{args.temperature}" if args.use_spatial_softmax else "",
             f"mask_rgb" if args.mask_rgb else "",
             args.diffusion_scheduler
@@ -1344,34 +1353,17 @@ if __name__ == "__main__":
 
     run_name = f"{args.exp_name}__{timestamp}__{args.seed}"
 
-    # --- FIX 2: Use SCRATCH instead of HOME ---
-    # Leonardo/Slurm usually defines CINECA_SCRATCH. 
-    # If not found, it falls back to current directory (but prints a warning).
-    scratch_dir = os.environ.get("CINECA_SCRATCH")
-    if scratch_dir:
-        # Save to: /leonardo_scratch/large/user/.../runs/run_name
-        base_log_path = os.path.join(scratch_dir, "runs", run_name)
-    else:
-        print("WARNING: $CINECA_SCRATCH not found. Writing to local ./runs directory (Risk of Quota error).")
-        base_log_path = f"runs/{run_name}"
+    # Runs are written to $GAP_RUNS_DIR/<run_name> (default: ./runs/<run_name>).
+    base_log_path = os.path.join(os.environ.get("GAP_RUNS_DIR", "runs"), run_name)
 
     if args.demo_path.endswith(".h5"):
         import json
 
         json_file = args.demo_path[:-2] + "json"
-        # 1. Use repr() to reveal hidden characters like \n or spaces
-        print(f"DEBUG PATH: {repr(json_file)}")
-
-        # 2. check absolute path
-        print(f"DEBUG ABS:  {os.path.abspath(json_file)}")
-
-        # 3. Check if the user running the script can actually see it
-        print(f"DEBUG EXISTS: {os.path.exists(json_file)}")
         if not os.path.exists(json_file):
-            json_file = json_file.replace("/beegfs-scratch/", "/mnt/beegfs-compat/")
-            args.demo_path = args.demo_path.replace("/beegfs-scratch/", "/mnt/beegfs-compat/")
-        # 4. Check CWD just in case
-        print(f"DEBUG CWD: {os.getcwd()}")
+            raise FileNotFoundError(
+                f"Demo metadata {json_file} not found (expected next to {args.demo_path})."
+            )
         with open(json_file, "r") as f:
             demo_info = json.load(f)
             if "control_mode" in demo_info["env_info"]["env_kwargs"]:
@@ -1585,6 +1577,7 @@ if __name__ == "__main__":
         if args.active_seg:
             tags.append("active_seg")
         tags += args.wandb_tags
+        os.makedirs(base_log_path, exist_ok=True)
         wandb.init(
             project=args.wandb_project_name,
             entity=args.wandb_entity,
@@ -1594,7 +1587,6 @@ if __name__ == "__main__":
             save_code=True,
             group=args.wandb_group,
             tags=tags,
-            dir=scratch_dir if scratch_dir else None, # Helper to keep wandb metadata off Home
         )
         # Save config file
         wandb.save(config_path)
